@@ -126,6 +126,8 @@ def enrich(conn,paper):
     paper=dict(paper)
     state=conn.execute('SELECT * FROM paper_study_state WHERE paper_id=?',(paper['id'],)).fetchone()
     paper['study']=dict(state) if state else None
+    paper['paper_revision']=paper['revision']
+    paper['study_revision']=state['revision'] if state else None
     rows=evidence(conn,paper['id'])
     paper['recorded_keywords']=list(paper.get('keywords',[]))
     paper['keywords']=list(dict.fromkeys([*paper.get('keywords',[]),*[v for r in rows for v in (r['technology'],r['method']) if v]]))[:30]
@@ -167,3 +169,48 @@ def update(ws,data,*,source='user'):
     ws.conn.execute('UPDATE paper_study_state SET status=?,mastery=?,note=?,revision=?,updated_at=? WHERE paper_id=?',(status,mastery,note.strip(),revision,now,paper_id))
     ws.conn.execute('INSERT INTO paper_study_changes(paper_id,revision,status,mastery,note,source,created_at) VALUES(?,?,?,?,?,?,?)',(paper_id,revision,status,mastery,note.strip(),source,now))
     return detail(ws,paper_id)
+
+
+class PaperConflict(ValueError):
+    def __init__(self,message,current):
+        super().__init__(message)
+        self.current=current
+
+def edit(ws,data,*,source='user'):
+    """Atomically edit metadata and/or study state with independent versions."""
+    paper_id=data.get('id')
+    if type(paper_id) is not int:raise ValueError('论文 ID 无效')
+    current=detail(ws,paper_id);paper=current['paper'];state=paper['study']
+    requested={k:data[k] for k in ('status','mastery','note') if k in data}
+    has_keywords='keywords' in data
+    if not requested and not has_keywords:raise ValueError('请指定要更新的关键词或学习字段')
+    keywords=papers._values(data['keywords'],'关键词',30,80) if has_keywords else paper['recorded_keywords']
+    if 'status' in requested and requested['status'] not in papers.STATUSES:raise ValueError('阅读状态无效')
+    if 'mastery' in requested and requested['mastery'] not in MASTERY:raise ValueError('掌握自评无效')
+    if 'note' in requested:requested['note']=papers._text(requested['note'],'学习笔记',3000)
+    if has_keywords and type(data.get('paper_revision')) is not int:raise ValueError('关键词更新需要 paper_revision，请先 list')
+    if requested and type(data.get('study_revision')) is not int:raise ValueError('学习状态更新需要 study_revision，请先 list')
+    metadata_changed=has_keywords and keywords!=paper['recorded_keywords']
+    study_changed=any(value!=state[key] for key,value in requested.items())
+    if not metadata_changed and not study_changed:return {**current,'applied':False,'unchanged':True}
+    if metadata_changed and data['paper_revision']!=paper['paper_revision']:
+        raise PaperConflict('论文资料版本已更新，请根据当前值重新判断需要修改的字段',current)
+    if study_changed and data['study_revision']!=paper['study_revision']:
+        raise PaperConflict('论文学习状态版本已更新，请根据当前值重新判断需要修改的字段',current)
+    ws.conn.execute('SAVEPOINT paper_tool_edit')
+    try:
+        changed=[]
+        if metadata_changed:
+            row=ws.conn.execute('UPDATE library_papers SET keywords=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?',
+                (json.dumps(keywords,ensure_ascii=False),papers._now(),paper_id,data['paper_revision']))
+            if row.rowcount!=1:raise PaperConflict('论文资料已被其他操作修改',detail(ws,paper_id))
+            changed.append('keywords')
+        if study_changed:
+            update(ws,{'id':paper_id,'revision':data['study_revision'],**requested},source=source)
+            changed.extend(key for key,value in requested.items() if value!=state[key])
+        value=detail(ws,paper_id)
+    except Exception:
+        ws.conn.execute('ROLLBACK TO SAVEPOINT paper_tool_edit');ws.conn.execute('RELEASE SAVEPOINT paper_tool_edit')
+        raise
+    ws.conn.execute('RELEASE SAVEPOINT paper_tool_edit')
+    return {**value,'applied':True,'unchanged':False,'changed_fields':changed}

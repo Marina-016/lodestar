@@ -55,6 +55,22 @@ class UpgradeTests(unittest.TestCase):
             self.assertTrue(any(a['message_id']==old['id'] for a in packet['earlier_user_requests']))
             retired=continuity.packet(ws.conn,cid,now['id']+1,old['id'],'next')
             self.assertNotIn('privacy',json.dumps(retired['working_state']))
+    def test_initial_user_conditions_survive_more_than_400_messages_without_model_notes(self):
+        with self.app.workspace() as ws,ws.conn:
+            cid=self.app.item(ws,'main')['conversation_id']
+            first=repo.add_message(ws.conn,cid,'user','Python standard library only; source notes are read-only. Leave index rollback unanswered.')
+            for i in range(450):
+                repo.add_message(ws.conn,cid,'assistant' if i%2 else 'user','Later discussion '+str(i))
+            now=repo.add_message(ws.conn,cid,'user','Change Python version and resume the original question.')
+            packet=continuity.packet(ws.conn,cid,now['id']+1,0,'resume')
+            self.assertTrue(any(a['message_id']==first['id'] for a in packet['earlier_user_requests']))
+            self.assertIn('index rollback',json.dumps(packet))
+            retired=continuity.packet(ws.conn,cid,now['id']+1,first['id'],'resume')
+            self.assertFalse(any(a['message_id']==first['id'] for a in retired['earlier_user_requests']))
+            ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(first['id'],))
+            removed=continuity.packet(ws.conn,cid,now['id']+1,0,'resume')
+            self.assertFalse(any(a['message_id']==first['id'] for a in removed['earlier_user_requests']))
+
     def test_working_state_rejects_foreign_sources_and_resolves_open_questions(self):
         other=self.app.create('Other')
         with self.app.workspace() as ws,ws.conn:

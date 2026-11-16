@@ -155,6 +155,13 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
     openai_options = (adapter.openai_options() if hasattr(adapter, 'openai_options')
                       else dashscope_options(client.config))
     headers = adapter.headers if hasattr(adapter, 'headers') else {'Authorization': 'Bearer ' + adapter.key}
+    guard=None
+    if client._diandian is not None:
+        from lodestar.providers.tool_markup import ToolMarkupGuard
+        guard=ToolMarkupGuard()
+        system += ('\nTransport contract: invoke tools only via native tool_calls with JSON-object '
+                   'arguments matching the provided schema. Never print dots_function_call tags '
+                   'or JSON pseudo-calls in answer content. Text is not an executed tool call.')
     payload = {'model': client.model, 'messages': [{'role': 'system', 'content': system}]
                + _openai_messages(messages), 'max_tokens': client.config.max_tokens,
                'temperature': client.config.temperature, **openai_options,
@@ -219,8 +226,9 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
                     if first_text_ms is None:
                         first_text_ms = round((time.monotonic()-request_start)*1000)
                     text.append(delta['content'])
-                    if on_text:
-                        on_text(delta['content'])
+                    visible=guard.feed(delta['content']) if guard else delta['content']
+                    if on_text and visible:
+                        on_text(visible)
                 for part in delta.get('tool_calls', []):
                     call = calls.setdefault(part['index'], {'id': '', 'name': '', 'arguments': ''})
                     call['id'] += part.get('id', '')
@@ -233,7 +241,14 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
                     finished = True
     if not done or not finished:
         raise LLMError('Stream ended before completion', code='stream_interrupted')
-    blocks = [{'type': 'text', 'text': ''.join(text)}] if text else []
+    if guard:
+        tail=guard.feed(final=True)
+        if tail and on_text:on_text(tail)
+        visible=guard.visible
+    else:visible=''.join(text)
+    blocks = [{'type':'text','text':visible}] if visible else []
+    if guard and guard.invalid:
+        blocks.append({'type':'protocol_error','code':'text_tool_call'})
     if reasoning:
         blocks.insert(0, {'type': 'thinking', 'thinking': ''.join(reasoning)})
     for _, call in sorted(calls.items()):

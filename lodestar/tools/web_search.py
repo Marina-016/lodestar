@@ -97,7 +97,7 @@ def tool_search_web(ws, query: str, max_results: int | None = None):
     except (requests.RequestException, ValueError):
         return {"sources": [], "query": query, "error": "网页搜索暂不可用：公共搜索入口超时或要求人工验证。",
                 "failure_kind": "provider_unavailable",
-                "recovery": "可改写查询重试，或用 read_webpage 直接读取已知的官方页面。论文检索是独立工具，不能代替最新新闻或市场份额证据。"}
+                "recovery": "本轮停止重复请求这个入口；服务恢复后可另起请求，或用 read_webpage 直接读取已知的官方页面。论文检索是独立工具，不能代替最新新闻或市场份额证据。"}
 
 
 register(

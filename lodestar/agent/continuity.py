@@ -23,7 +23,10 @@ def packet(conn, conversation_id, before, after, query):
     users=[r for r in rows if r['role']=='user']
     wanted=terms(query)
     # Retain the first instructions and retrieve older relevant requests. No intent routing.
-    candidates=users[-3:]+sorted(users[8:],key=lambda r:(-len(wanted & terms(r['content'])),-r['id']))[:8]
+    # The first requests must outlive the 400-message retrieval window. Fetch
+    # only three source anchors directly; the lexical search remains bounded.
+    first_users=[dict(r) for r in conn.execute("SELECT id,role,content FROM messages WHERE conversation_id=? AND role='user' AND id>? AND id<? AND coalesce(kind,'')<>'superseded' ORDER BY id LIMIT 3",(conversation_id,after,before))]
+    candidates=first_users+sorted(users[8:],key=lambda r:(-len(wanted & terms(r['content'])),-r['id']))[:8]
     seen=set();anchors=[];budget=6500
     for row in sorted(candidates,key=lambda r:r['id']):
         if row['id'] in seen:continue

@@ -179,23 +179,8 @@ def _validate(name, arguments, project_id, extra_tools=None, dynamic_search=Fals
         schema = extra_tools[name]['input_schema']
         if not isinstance(arguments, dict) or set(arguments) - set(schema['properties']) or any(k not in arguments for k in schema['required']):
             return 'Unknown or missing tool arguments'
-        for key, value in arguments.items():
-            rule = schema['properties'][key]
-            if type(value) is not {'string': str, 'integer': int, 'array': list}[rule['type']]:
-                return f'{key} has invalid type'
-            if rule['type'] == 'array':
-                if not rule.get('minItems', 0) <= len(value) <= rule.get('maxItems', 8):
-                    return f'{key} outside allowed size'
-                part = rule['items']
-                if any(type(v) is not str or not part.get('minLength', 0) <= len(v) <= part.get('maxLength', 500) for v in value):
-                    return f'{key} must contain bounded strings'
-            if 'enum' in rule and value not in rule['enum']:
-                return f'Invalid {key}'
-            if isinstance(value, str) and not rule.get('minLength', 0) <= len(value) <= rule.get('maxLength', 24000):
-                return f'{key} outside allowed length'
-            if isinstance(value, int) and value < rule.get('minimum', value):
-                return f'{key} outside allowed range'
-        return None
+        from lodestar.agent.tool_schema import schema_error
+        return schema_error(arguments,schema)
     if name not in PARAMETERS or (name == 'project_context' and project_id is None):
         return 'Tool unavailable'
     if not isinstance(arguments, dict):
@@ -406,6 +391,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
     context['history'] = history
     needs_retrieval = not blocked and (recommend_new or retrieval_requested(context['message'], history, context.get('reference_text', '')))
     action_repair = False
+    protocol_repair = False
     saved = {**answer_context(context), 'project_available': project_id is not None}
     # Every persisted conversation is reference data, not an assistant-role script
     # to continue. Native assistant/tool blocks below belong only to this run.
@@ -413,6 +399,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
     completed = {}  # Per-turn retrieval observations only; never cache mutable host tools.
     spent = len(events)
     denied_calls = 0
+    unavailable_tools=set()
     for event in events:
         key = json.dumps([event['action'], event['params']], sort_keys=True, ensure_ascii=False)
         completed[key] = {'event': len(completed), 'params': dict(event['params']),
@@ -465,8 +452,23 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                 messages, definitions, on_text=emit)
             observe_model()
             checkpoint()
-            messages.append(assistant)
             blocks = assistant['content']
+            if any(b['type']=='protocol_error' for b in blocks):
+                if protocol_repair:
+                    raise LLMError('Model repeatedly emitted text instead of native tool calls',code='tool_protocol',role='conversation')
+                protocol_repair=True
+                # Nothing from this malformed response has executed. Retain previous
+                # successful receipts, but never parse answer JSON into host actions.
+                messages.append({'role':'user','content':
+                    'Host protocol check: your last response printed tool syntax as ordinary text. '
+                    'No tool from that response was executed. Continue the original user request; '
+                    'this is not authorization for new actions or to repeat successful earlier actions. '
+                    'If a tool is needed, use the native tool_calls channel with a JSON object '
+                    'matching its exposed schema; do not add undeclared parameters. Otherwise answer '
+                    'in normal prose. Do not print function-call tags or pretend text invoked a tool.'})
+                if delivered and delivered[-1]!='\n\n':emit('\n\n')
+                continue
+            messages.append(assistant)
             calls = [b for b in blocks if b['type'] == 'tool_use']
             if not calls:
                 answer = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
@@ -495,6 +497,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                         repaired = llm.dialogue_step(system, messages, repair_tools, on_text=emit, tool_choice='required')
                         observe_model(); checkpoint(); messages.append(repaired)
                         blocks = repaired['content']
+                        if any(b['type']=='protocol_error' for b in blocks):
+                            raise LLMError('Required tool call was emitted as text',code='tool_protocol',role='conversation')
                         calls = [b for b in blocks if b['type'] == 'tool_use']
                         if not calls:
                             raise LLMError('Model returned no required retrieval call', code='action_incomplete', role='conversation')
@@ -507,7 +511,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             for call in calls:
                 checkpoint()
                 name, arguments = call['name'], call['input']
-                error = ('Only retrieval tools are allowed during action repair' if action_repair and name not in EXTERNAL_RETRIEVAL_TOOLS
+                error = ('Provider unavailable for this tool in the current turn; no new request was made. Use available evidence or another independent source.' if name in unavailable_tools
+                         else 'Only retrieval tools are allowed during action repair' if action_repair and name not in EXTERNAL_RETRIEVAL_TOOLS
                          else 'External retrieval is blocked by the host execution policy' if name in blocked
                          else _validate(name, arguments, project_id, extra_tools, bool(dynamic_sources)))
                 if spent >= max_calls:
@@ -518,8 +523,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                         params, result = {}, {'error': error}
                         # A host-denied external call has no side effect and does
                         # not consume the useful-evidence budget for its answer.
-                        cost = 0 if name in blocked else 1
-                        denied_calls += int(name in blocked)
+                        cost = 0 if name in blocked or name in unavailable_tools else 1
+                        denied_calls += int(name in blocked or name in unavailable_tools)
                     elif extra_tools and name in extra_tools:
                         params, cost = dict(arguments), 1
                         executed = True
@@ -555,6 +560,9 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                                 on_progress(name)
                             params, result = _execute(ws, context, project_id, allowed_urls,
                                 {'action': name, **arguments}, check_cancel=check_cancel)
+                            if name=='search_web' and result.get('failure_kind') in ('provider_unavailable','free_quota_unverified'):
+                                unavailable_tools.add(name)
+                                definitions=[d for d in definitions if d['name']!=name]
                             if (name in REUSABLE_TOOLS and not result.get('error') and not result.get('partial')
                                     and not (name == 'read_paper' and arguments.get('full_text')
                                              and result.get('read_depth') != 'full')):
@@ -600,6 +608,22 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             final_messages, [], on_text=emit)
         observe_model()
         blocks = final['content']
+        if any(b['type']=='protocol_error' for b in blocks):
+            if protocol_repair:
+                raise LLMError('Model emitted invalid final tool syntax',code='tool_protocol',role='conversation')
+            protocol_repair=True
+            # The tool budget is exhausted. Repair only the prose summary,
+            # without any tools, so previous successful actions cannot replay.
+            checkpoint()
+            final = llm.dialogue_step(system + '\nHost protocol correction: all tool execution for '
+                'this response has ended. Previous tools already ran; do not repeat them. '
+                'Your previous final response leaked function-call syntax instead of an answer. '
+                'Return ordinary prose using only the supplied observations and state gaps. '
+                'Do not output XML tags, JSON calls, or request additional actions.',
+                final_messages, [], on_text=emit)
+            observe_model();checkpoint();blocks=final['content']
+            if any(b['type'] in ('protocol_error','tool_use') for b in blocks):
+                raise LLMError('Final protocol correction did not produce prose',code='tool_protocol',role='conversation')
         text = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
         if text and not any(b['type'] == 'tool_use' for b in blocks) and not (needs_retrieval and promise_only(text)):
             return answered(text, 'reserved_answer')
@@ -618,7 +642,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         except LLMError as stopped:
             error = stopped
         error.dialogue_context = context
-        error.partial_answer = '' if error.code == 'action_incomplete' else ''.join(delivered)
+        error.partial_answer = '' if error.code in ('action_incomplete','tool_protocol') else ''.join(delivered)
         raise error
 
 

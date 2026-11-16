@@ -31,6 +31,11 @@ def _history_context(history, char_budget=24000, *, focused_reference=False):
             content = metadata.get('partial_answer', '')
             if not content:
                 continue
+        if message.get('role')=='assistant' and '<dots_function_call>' in content:
+            from lodestar.providers.tool_markup import ToolMarkupGuard
+            guard=ToolMarkupGuard();guard.feed(content,final=True)
+            if guard.invalid:
+                content=guard.visible+'\n[Previous assistant tool-call text was invalid; it is not an execution receipt.]'
         if focused_reference and message.get('role') == 'assistant':
             # Repeated explanations must not outvote the user's selected word
             # or sentence. Keep one recent instance, bounded and clearly partial.

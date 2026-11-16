@@ -30,7 +30,7 @@ export function updateWaiting(root,phase,elapsed) {
   card.querySelector('[data-wait-detail]').textContent=copy.detail;
   card.querySelector('[data-wait-elapsed]').textContent=Math.floor(elapsed)+' 秒';
 }
-const reasons={timeout:'模型服务没有及时返回完整回复，可以重新生成再试一次。',
+const reasons={tool_protocol:'模型的工具调用格式未通过校验，这轮已停止。已有执行记录会保留，格式文本不会当作命令执行。',timeout:'模型服务没有及时返回完整回复，可以重新生成再试一次。',
   authentication:'模型服务没有放行请求。请检查密钥、权限或服务配置。',
   rate_limit:'模型服务触发了限流，稍等一会儿再试。',
   request_rejected:'请求被模型服务拦住了。可以重新生成，或换一种说法；这不一定是密钥失效。',

@@ -194,6 +194,17 @@ class WebApp:
     def _message_view(self, row, *, compact=False):
         value = dict(row)
         metadata = json.loads(value['metadata'])
+        if (value.get('role')=='assistant' and value.get('kind')=='text'
+                and '<dots_function_call>' in value.get('content','')):
+            from lodestar.providers.tool_markup import ToolMarkupGuard
+            guard=ToolMarkupGuard();guard.feed(value['content'],final=True)
+            if guard.invalid:
+                # Presentation only: preserve the original transcript and all
+                # prior execution receipts; a malformed text block is no receipt.
+                value['kind']='error'
+                value['content']='这条旧回复返回了不合法的工具调用文本，没有形成有效回答。原始记录保留，可以基于原问题重新生成。'
+                metadata={**metadata,'model_error':{'code':'tool_protocol','role':'conversation'},'error_message':value['content']}
+                metadata.pop('partial_answer',None)
         value['metadata'] = self._metadata_preview(metadata) if compact else metadata
         return value
 

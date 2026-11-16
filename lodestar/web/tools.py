@@ -114,13 +114,27 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 paper_id=paper_hub.remember(ws,{'url':args.get('url',''),'title':args.get('title',''),'keywords':args.get('keywords',[])},
                     kind='message',ref=user_message['id'],item_id=current['id'],message_id=user_message['id'],project_id=current['project_id'],label='用户收藏')
             value=paper_hub.detail(ws,paper_id)
-            state=value['paper']['study']
-            update={'id':paper_id,'revision':args.get('revision',state['revision'])}
-            update.update({k:args[k] for k in ('status','mastery','note') if k in args})
-            if args['action']=='update' and 'revision' not in args:
-                raise ValueError('请先 list 获取当前论文状态及 revision')
-            value=paper_hub.update(ws,update,source='user_message:'+str(user_message['id']))
-            app.record_action(ws,run_id,{'action':'manage_paper','id':paper_id,'operation':args['action'],'status':value['paper']['study']['status']})
+            changes={k:args[k] for k in ('keywords','status','mastery','note') if k in args}
+            if args['action']=='save':
+                changes.pop('keywords',None)  # remember handles creation; existing metadata stays curated.
+            if changes:
+                update={'id':paper_id,**changes}
+                if 'keywords' in changes:
+                    update['paper_revision']=args.get('paper_revision',args.get('revision') if not any(k in changes for k in ('status','mastery','note')) else None)
+                if any(k in changes for k in ('status','mastery','note')):
+                    update['study_revision']=(value['paper']['study_revision'] if args['action']=='save' else args.get('study_revision',args.get('revision')))
+                try:
+                    value=paper_hub.edit(ws,update,source='user_message:'+str(user_message['id']))
+                except paper_hub.PaperConflict as conflict:
+                    return {'error':'paper_conflict','message':str(conflict),'applied':False,'current':conflict.current,
+                        'recovery':'Use current.paper.paper_revision for keywords and current.paper.study_revision for study fields. Preserve concurrent changes; do not guess or increment version numbers. If the requested values are already present, no write is needed.'}
+            elif args['action']=='update':
+                raise ValueError('请指定要更新的关键词或学习字段')
+            else:
+                value={**value,'applied':True}
+            app.record_action(ws,run_id,{'action':'manage_paper','id':paper_id,'operation':args['action'],
+                'status':value['paper']['study']['status'],'change':'unchanged' if value.get('unchanged') else 'applied',
+                'changed_fields':value.get('changed_fields',[])})
             return value
 
     def manage_memory(args):
@@ -281,10 +295,10 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             {'query':{'type':'string','minLength':1,'maxLength':200}},search_history,['query']),
         'read_memory': definition('Read visible active personal/project/task facts and your user\'s learning evidence. query is an optional lexical filter; omit it for a bounded overview. Counts cover this space\'s visible notes, the current user\'s events and distinct technology/method profiles. Match counts and truncation flags disclose omitted records. Long evidence may be returned as an explicit omitted-text reference. Empty filtered results do not imply empty memory.',
                                  {'query': {'type': 'string'}}, read_memory),
-        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent: reading does not prove mastery. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. list first to get IDs and study.revision; update requires that revision. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
-            {'action':{'type':'string','enum':['list','save','update']},'id':{'type':'integer'},'revision':{'type':'integer'},
+        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent: reading does not prove mastery. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status/mastery/note use study_revision. These are independent; never guess/increment versions or use the paper metadata revision for study state. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
+            {'action':{'type':'string','enum':['list','save','update']},'id':{'type':'integer'},'revision':{'type':'integer'},'paper_revision':{'type':'integer','minimum':1},'study_revision':{'type':'integer','minimum':1},
              'query':{'type':'string','maxLength':200},'title':{'type':'string','maxLength':300},'url':{'type':'string','maxLength':2000},
-             'keywords':{'type':'array','items':{'type':'string'},'maxItems':30},
+             'keywords':{'type':'array','items':{'type':'string','minLength':1,'maxLength':80},'maxItems':30},
              'status':{'type':'string','enum':['inbox','later','reading','read','archived']},
              'mastery':{'type':'string','enum':['unknown','aware','understand','explain','apply']},'note':{'type':'string','maxLength':3000}},manage_paper,['action']),
         'manage_memory': definition('Paper collections, reading backlogs and later-learning requests belong in manage_paper, not personal memory. Save a user-confirmed memory, or correct/forget one by ID. tier=session expires into a durable P0/P1 note or archives P2 after one inactive day; durable is for cross-session facts. P0 is a core preference/fact, P1 is a reference that becomes stale after 90 days, P2 is a temporary conclusion that becomes stale after 30 days and archives after 180 days. Use only user-provided facts or confirmed project decisions. Never store technology definitions, infer mastery, or turn background reading into user exposure. scope defaults to personal; project requires a bound project; task keeps a local note. Read existing IDs before modifying them.',

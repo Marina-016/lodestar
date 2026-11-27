@@ -62,16 +62,5 @@ class HarnessContractTestCase(unittest.TestCase):
                              {"actor": "user", "concepts": ["Memory"]})
         self.assertEqual(evaluate_harness_task(self.ws, task_id)["verdict"], "pass")
 
-    def test_ui_confirmation_writes_auditable_trace_event(self):
-        from lodestar.ui import _apply_task_updates
-        task_id = self._task()
-        repo.add_knowledge_update(self.ws.conn, task_id, "Memory", "create",
-                                  {"new_status": "known", "new_confidence": "medium", "claim": "test", "novelty": "low"})
-        self.assertEqual(_apply_task_updates(self.ws, task_id), ["Memory"])
-        kinds = [event["kind"] for event in repo.list_trace_events(self.ws.conn, task_id)]
-        self.assertIn("knowledge_updates_confirmed", kinds)
-        self.assertEqual(evaluate_harness_task(self.ws, task_id)["verdict"], "pass")
-
-
 if __name__ == "__main__":
     unittest.main(verbosity=2)

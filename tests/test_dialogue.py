@@ -85,6 +85,24 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual([item['prompt'] for item in result['suggested_prompts']],
                          ['请比较两种实现的代价。', '请给我一个最小验证步骤。'])
 
+    def test_contextual_followups_have_labels_and_do_not_add_a_model_turn(self):
+        text=('原理与例子已经讲清楚。\n<!-- lodestar-followups : {"items":['
+              '{"label":"看缓存的代价","prompt":"请结合刚才的 KV cache 说明，比较它节省计算和占用显存的代价。"}]} -->')
+        self.llm.dialogue_step.return_value=answer(text)
+        result=self.run_dialogue(context={'message':'解释 KV cache 的工作方式。','papers':[]})
+        self.assertEqual(result['answer'],'原理与例子已经讲清楚。')
+        self.assertEqual(result['suggested_prompts'][0]['label'],'看缓存的代价')
+        self.assertEqual(self.llm.dialogue_step.call_count,1)
+
+    def test_followup_protocol_examples_are_not_executable_suggestion_metadata(self):
+        from lodestar.agent.dialogue import _answer_and_suggested_prompts
+        trailer='<!--lodestar-followups:{"items":[{"label":"例子","prompt":"请解释后续方案。"}]}-->'
+        sample='元数据示例：\n```text\n'+trailer
+        self.assertEqual(_answer_and_suggested_prompts(sample),(sample,[]))
+        code='```python\nprint(1)\n```'
+        body,items=_answer_and_suggested_prompts(code+'\n'+trailer)
+        self.assertEqual(body,code);self.assertEqual(items[0]['label'],'例子')
+
     def test_explicit_fresh_request_prefetches_current_sources_without_creating_memory(self):
         self.llm.dialogue_step.return_value = answer('本轮答案。')
         source = {'url': 'https://openai.com/news', 'title': 'Official release',

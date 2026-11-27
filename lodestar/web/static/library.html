@@ -4,7 +4,8 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="lodestar-token" content="__TOKEN__" /><meta name="theme-color" content="#ffffff" />
   <title>Lodestar · 项目与记忆</title><link rel="icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/style.css" /><link rel="stylesheet" href="/library.css" />
+  <script src="/appearance.js"></script>
+<link rel="stylesheet" href="/style.css" /><link rel="stylesheet" href="/library.css" />
 </head>
 <body>
 <svg class="symbols" aria-hidden="true"><defs>
@@ -16,22 +17,9 @@
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></symbol>
 </defs></svg>
 <div class="app">
-  <aside class="sidebar" id="sidebar" aria-label="工作空间导航">
-    <a class="brand" href="/"><span class="brand-mark"><svg><use href="#i-star" /></svg></span><span>Lodestar<span class="brand-caption">个人研究工作台</span></span></a>
-    <nav>
-      <a class="nav-item" href="/?item=main"><svg><use href="#i-home" /></svg><span>主对话</span></a>
-      <a class="nav-item" id="nav-projects" href="/projects"><svg><use href="#i-project" /></svg><span>项目</span></a>
-      <a class="nav-item" id="nav-memory" href="/memory"><svg><use href="#i-book" /></svg><span>记忆</span></a>
-      <a class="nav-item" href="/research"><span>研究收件箱</span></a>
-      <a class="nav-item" href="/history"><span>搜索对话</span></a>
-      <div class="nav-section"><span>任务</span><span id="task-count" class="section-count">0</span></div>
-      <div id="task-list" class="task-list"></div>
-      <p id="tasks-empty" class="sidebar-empty">研究任务的对话和来源，各自保留。</p>
-    </nav>
-    <div class="sidebar-bottom"><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
-  </aside>
+  __NAVIGATION__
   <main id="main" class="library-main">
-    <header class="topbar"><button class="icon-button mobile-menu" id="menu" aria-label="打开导航" aria-expanded="false"><svg><use href="#i-menu" /></svg></button><div class="breadcrumb"><span id="page-name"></span><span class="divider">/</span><span id="space-subtitle">我的工作空间</span></div><a id="return-chat" class="subtle" href="/">回到对话</a></header>
+    <header class="topbar">__SIDEBAR_REOPEN__<button class="icon-button mobile-menu" id="menu" aria-label="打开导航" aria-expanded="false"><svg><use href="#i-menu" /></svg></button><div class="breadcrumb"><span id="page-name"></span><span class="divider">/</span><span id="space-subtitle">我的工作空间</span></div><a id="return-chat" class="subtle" href="/">回到对话</a></header>
     <div class="library-scroll">
       <div class="library-heading"><div><h1 id="page-title"></h1><p id="page-description"></p></div><div class="library-actions"><button id="connect-local" class="secondary" hidden>连接本地</button><button id="import-project" class="secondary" hidden>从 GitHub 导入</button><button id="add-entry" class="primary"></button></div></div>
       <div id="page-notice" class="library-notice" role="status" hidden></div>
@@ -45,7 +33,7 @@
 <div class="nav-backdrop" id="nav-backdrop" hidden></div>
 <dialog id="paper-editor" aria-labelledby="paper-editor-title"><form id="paper-editor-form">
   <div class="dialog-heading"><h2 id="paper-editor-title">添加论文</h2><button type="button" class="subtle" data-close="paper-editor">关闭</button></div>
-  <p>资料仅保存在本地。保存链接不会下载 PDF、读取网页或调用模型。</p>
+
   <label for="paper-title">标题</label><input id="paper-title" maxlength="300" required />
   <label for="paper-url">论文链接</label><input id="paper-url" type="url" maxlength="2000" placeholder="https://arxiv.org/abs/...、DOI 或论文页" required />
   <label for="paper-authors">作者</label><input id="paper-authors" maxlength="2000" placeholder="用逗号分隔（可选）" />

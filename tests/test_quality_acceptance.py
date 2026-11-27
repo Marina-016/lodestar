@@ -10,45 +10,11 @@ import unittest
 from unittest.mock import patch
 
 from lodestar.config import Config
-from lodestar.llm import LLMClient
 from lodestar.tools import registry
 from lodestar.web.server import make_server
 from scripts.eval_workspace import run
 from scripts import quality_fixtures as fixture
-
-
-class FixtureModel(LLMClient):
-    """Scripted tool decisions used solely to exercise the real HTTP/agent path."""
-    observed = []
-
-    def __init__(self, config):
-        super().__init__(config)
-        self.steps = 0
-
-    def dialogue_step(self, system, messages, tools, on_text=None):
-        self.observed.append(json.dumps({'system': system, 'messages': messages}, ensure_ascii=False))
-        request = next((m['content'] for m in reversed(messages)
-                        if m['role'] == 'user' and isinstance(m['content'], str)), '')
-        request = request.rsplit('User request:\n', 1)[-1]
-        actions = []
-        if self.steps == 0:
-            if '推荐近 7 天' in request:
-                actions = [('search_papers', {'query': 'Agent memory', 'days': 7})]
-            elif '比较刚才两篇' in request:
-                actions = [('read_paper', {'url': s['url'], 'full_text': True})
-                           for s in fixture.candidates() if s['fixture_key'] in ('A', 'B')]
-            elif '哪篇更权威' in request:
-                actions = [('verify_paper', {'url': s['url']})
-                           for s in fixture.candidates() if s['fixture_key'] in ('A', 'B')]
-        self.steps += 1
-        if actions:
-            return {'role': 'assistant', 'content': [
-                {'type': 'tool_use', 'id': f'fixture-call-{i}', 'name': name, 'input': args}
-                for i, (name, args) in enumerate(actions)]}
-        answer = 'Scripted fixture answer; semantic correctness has not been reviewed.'
-        if on_text:
-            on_text(answer)
-        return {'role': 'assistant', 'content': [{'type': 'text', 'text': answer}]}
+from scripts.quality_fixture_model import OfflineQualityModel as FixtureModel
 
 
 class QualityAcceptanceTests(unittest.TestCase):
@@ -68,7 +34,7 @@ class QualityAcceptanceTests(unittest.TestCase):
             existing.write_bytes(b'USER_DATABASE_UNCHANGED')
             with contextlib.redirect_stdout(io.StringIO()), patch('socket.socket.connect', local_only):
                 report = run(Config(llm_mode='mock', search_mode='mock', db_path=existing),
-                             root/'acceptance', scenario='quality', llm_factory=FixtureModel)
+                             root/'acceptance', scenario='quality')
             self.assertEqual(existing.read_bytes(), b'USER_DATABASE_UNCHANGED')
             self.assertTrue(all(report['checks'].values()), report)
             self.assertEqual(report['semantic_review'], 'not_applicable_offline_fixture')

@@ -71,7 +71,7 @@ def main():
         parser.error(str(error))
     with tempfile.TemporaryDirectory(prefix='lodestar_dialogue_') as temp:
         cfg = replace(cfg, db_path=Path(temp) / 'db', workspace_dir=Path(temp) / 'ws',
-                      search_mode='live' if args.live_search else 'mock', demo_replay=False)
+                      search_mode='live' if args.live_search else 'mock')
         ws = Workspace(cfg)
         try:
             agent = ConversationAgent(ws, ObservedLLM(cfg))

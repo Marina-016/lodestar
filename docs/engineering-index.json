@@ -1,0 +1,903 @@
+{
+  "version": 2,
+  "documents": {
+    "engineering-guide.md": {
+      "category": "系统总览",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "agent-architecture.md",
+        "dialogue-harness.md",
+        "memory-design.md",
+        "context-design.md"
+      ],
+      "code": [
+        "lodestar/cli.py",
+        "lodestar/web/server.py",
+        "lodestar/web/http_routes.py",
+        "lodestar/web/engineering.py"
+      ],
+      "tests": [
+        "tests/test_engineering.py",
+        "tests/test_web.py"
+      ],
+      "nav_title": "工程导览",
+      "nav_order": 0,
+      "nav_section": "core",
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/engineering-guide.md": "7eb2c35c0b5a6237b67188024ba7887c44fb8c30c50a4fc486773dd26f6a28ca",
+          "lodestar/cli.py": "1eb282a7a7a6957be82d90b427f912248c436c3c1d784b64af57a642cde5e5eb",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "lodestar/web/engineering.py": "881d4177b32932950879a8816b09889b31518183303ec210376ccb8ddab5c91f",
+          "tests/test_engineering.py": "f02a446d72e3537310b6ca5777ccbc30d8d0b191f2fded513ab002b0ef0bbb75",
+          "tests/test_web.py": "d21da4c2936fd80fc10e67f17195024a99f17569718d58ea3b847867693cb821"
+        }
+      }
+    },
+    "agent-prd.md": {
+      "category": "系统总览",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "engineering-guide.md",
+        "ui-design.md"
+      ],
+      "code": [
+        "lodestar/web/server.py",
+        "lodestar/web/tools.py",
+        "lodestar/web/local_tools.py",
+        "lodestar/web/paper_hub.py",
+        "lodestar/web/agenda.py"
+      ],
+      "tests": [
+        "tests/test_web.py",
+        "tests/test_local_work.py",
+        "tests/test_paper_hub.py",
+        "tests/test_personal_workflow.py"
+      ],
+      "nav_title": "产品定义",
+      "nav_order": 10,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/agent-prd.md": "75a0fc875cc8337800061daefc1b470f40755d5146c190c9db3196a6c717abd5",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/tools.py": "c02f8d07fa3f080f9a2d12c1a482da9bffbe55e3ef1755761c388efc9d9e2279",
+          "lodestar/web/local_tools.py": "1f0f648e17f95c590df61ed52aa6b8d46179787ba8fd5f91dcead43ef3d71896",
+          "lodestar/web/paper_hub.py": "a11fa714100059919eb5d40c3f0e83d1a20307a452c747bf73e27adec603272b",
+          "lodestar/web/agenda.py": "3466c2182797151fc0a7784b5697fff3ddd50716cd9bb678dd54c98497852b17",
+          "tests/test_web.py": "d21da4c2936fd80fc10e67f17195024a99f17569718d58ea3b847867693cb821",
+          "tests/test_local_work.py": "17e2f11c7a6bddd40361bf03b5006705bacda90a65aab621f24db9b694509608",
+          "tests/test_paper_hub.py": "f100c7306c0d544494e41ae4f38f4f4c25f9bc629fe9a82169daebcd143c9d3e",
+          "tests/test_personal_workflow.py": "31ff545162507054b530a8b924eb5edf5e346cd6a33193aff44ecef8d494f250"
+        }
+      }
+    },
+    "agent-architecture.md": {
+      "category": "系统总览",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "dialogue-harness.md",
+        "development.md"
+      ],
+      "code": [
+        "lodestar/web/server.py",
+        "lodestar/web/http_server.py",
+        "lodestar/web/http_routes.py",
+        "lodestar/web/chat_runs.py",
+        "lodestar/agent/conversation.py",
+        "lodestar/agent/dialogue.py",
+        "lodestar/providers/dialogue.py",
+        "lodestar/web/static/app.mjs"
+      ],
+      "tests": [
+        "tests/test_web_dispatch.py",
+        "tests/test_conversation.py",
+        "tests/test_dialogue.py",
+        "tests/test_runtime_initialization.py"
+      ],
+      "nav_title": "系统架构",
+      "nav_order": 20,
+      "nav_section": "core",
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/agent-architecture.md": "db2ea5a86d88beb806eb85f8801bb13dd8b19abd8cf02caf80eadd85775e4fbb",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/http_server.py": "094eb530d871a310a0ea8835d0796d121ea836bd2701c77cd0f116ca84fe81f0",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "lodestar/web/chat_runs.py": "0c0ac84df1a8e0340e4ddb7584e2df4052fcaf1286d307e96f14b29924f8561a",
+          "lodestar/agent/conversation.py": "1237c69849c8f8bd10ca97890d5d724dc7665d8a3a62621c4eabbebd27808261",
+          "lodestar/agent/dialogue.py": "407cd9ac416fa4d42a61f7c2860de80b0cfa7561a372841b9d362aa61cb2b00e",
+          "lodestar/providers/dialogue.py": "3b2e88aa0268c5fc56ce286a384671fde3120be741c8c77f4e2776b04992de12",
+          "lodestar/web/static/app.mjs": "b5866775bffe31b64fc4e578e968eb6fc934c7bd3ad60198783bc5f54fcea09f",
+          "tests/test_web_dispatch.py": "bd663f7de436334bded38352c986019503113342a9903e0ca77967292943a5f9",
+          "tests/test_conversation.py": "32ff515c6302f33b1e229748fe305b93c7f19d5d283cce992a97b48710816374",
+          "tests/test_dialogue.py": "46423b1199c90823ba9af5becdd5021e389d0bda7f581123e78b5d8a785e2948",
+          "tests/test_runtime_initialization.py": "de2e297c222c7ed0dcabf0dfb379ff895ccb040fe28ef9c3274a38a232aa4d84"
+        }
+      }
+    },
+    "dialogue-harness.md": {
+      "category": "Harness 与工具",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "context-design.md",
+        "local-work-assistant.md"
+      ],
+      "code": [
+        "lodestar/agent/conversation.py",
+        "lodestar/agent/dialogue.py",
+        "lodestar/agent/continuity.py",
+        "lodestar/agent/tool_schema.py",
+        "lodestar/agent/paper_recommendations.py",
+        "lodestar/web/chat_runs.py",
+        "lodestar/web/tool_effects.py",
+        "lodestar/web/interruptions.py",
+        "lodestar/web/static/response-ui.mjs",
+        "lodestar/agent/evidence.py",
+        "lodestar/time_context.py",
+        "lodestar/agent/continuation.py"
+      ],
+      "tests": [
+        "tests/test_dialogue.py",
+        "tests/test_dialogue_handoff.py",
+        "tests/test_runtime_receipts.py",
+        "tests/test_task_handoff.py",
+        "tests/test_tool_failure_paths.py",
+        "tests/test_time_context.py"
+      ],
+      "nav_title": "对话 Harness",
+      "nav_order": 30,
+      "nav_section": "core",
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/dialogue-harness.md": "80099af5f084c4a457d64d079931290238c3c81520b61cf6258aad7364bea92d",
+          "lodestar/agent/conversation.py": "1237c69849c8f8bd10ca97890d5d724dc7665d8a3a62621c4eabbebd27808261",
+          "lodestar/agent/dialogue.py": "407cd9ac416fa4d42a61f7c2860de80b0cfa7561a372841b9d362aa61cb2b00e",
+          "lodestar/agent/continuity.py": "677ffd69eb38fbe70dbbb7bf2396ff4ec14dcfe76b03a38901b98f95f3b696f0",
+          "lodestar/agent/tool_schema.py": "12a97b83871fc9dc481ce6f374f23abe481c6869e9401d937d10199190ac9afb",
+          "lodestar/agent/paper_recommendations.py": "61ea5d8dd6d8ff10edda9233683cb43c8e53fb952ce687d2264e2435f736bf65",
+          "lodestar/web/chat_runs.py": "0c0ac84df1a8e0340e4ddb7584e2df4052fcaf1286d307e96f14b29924f8561a",
+          "lodestar/web/tool_effects.py": "747fcd98c01d85e3f0a8aaa0ecfcbcea407b179eafed87cbea6f48f7b12f6316",
+          "lodestar/web/interruptions.py": "2cf2192240aa76f3c48f1a00c95d5460e8e7e4aaa952c74daadbf9e059402dae",
+          "lodestar/web/static/response-ui.mjs": "cf6aa100fe589f9ccac1b600f4ca17b05195b870cbd4e51bcfc47db2b77cb20b",
+          "lodestar/agent/evidence.py": "db5e97dd04c67adf12a61f1c264cdd2076669af4876a8a77b3fe9c12a005c6bc",
+          "lodestar/time_context.py": "b277341fbcaddb8370487d51ac724e3660c3ccac09f90b4af3d60f4bcd9175d8",
+          "lodestar/agent/continuation.py": "337eda3bda6e329e3bc44035ea4ea27f3422941f6a90c15e0d789cced57a8ee6",
+          "tests/test_dialogue.py": "46423b1199c90823ba9af5becdd5021e389d0bda7f581123e78b5d8a785e2948",
+          "tests/test_dialogue_handoff.py": "3da2a40149c598184033945417926129447b8e7e96810db937378fcf9cccb876",
+          "tests/test_runtime_receipts.py": "7367b9f8783df47aae24a1089daa432f301dbaa3eee1caa9b53953e233262412",
+          "tests/test_task_handoff.py": "176d98ff67e28285d27953590ce7c4eabbb15ab7ce625fef597175726234fed4",
+          "tests/test_tool_failure_paths.py": "847ec337d59ca519b2a1d5a7e3bceaa609741c9562a2cf1fc6f0b32ab731524e",
+          "tests/test_time_context.py": "173f347f04868ae0448bb8890f2e74a9f6c060cb8febd26ef61d1522e86372f1"
+        }
+      }
+    },
+    "memory-design.md": {
+      "category": "记忆与上下文",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "context-design.md",
+        "projects-design.md"
+      ],
+      "code": [
+        "lodestar/web/memory.py",
+        "lodestar/memory/assistant.py",
+        "lodestar/memory/learning.py",
+        "lodestar/memory/repo.py",
+        "lodestar/web/recovery.py"
+      ],
+      "tests": [
+        "tests/test_web_memory.py",
+        "tests/test_learning_context.py",
+        "tests/test_scope.py",
+        "tests/test_context_audit.py"
+      ],
+      "nav_title": "记忆设计",
+      "nav_order": 40,
+      "nav_section": "core",
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/memory-design.md": "8a5ae3d28002098e15972077dac930ec5a9b45a65795ccb487047c21aa8c9f25",
+          "lodestar/web/memory.py": "b92df498198f48fc7e3d613ee087f1e460cfd6b3bf2f7cb6e41ea2f59a18b04f",
+          "lodestar/memory/assistant.py": "a8407ad324fe0b4ba097c46c73ee05c2f43ed91cd1201877e38a9ab0d8356ac4",
+          "lodestar/memory/learning.py": "fccf5b2f8f08ca6c12ec4bf75a7ad7e8829d823bfaa2c2f29a3fe139499d2254",
+          "lodestar/memory/repo.py": "edd3b66a9832639f4ab22dbc81e40e639591cd80a871a658b54a5377b745bb46",
+          "lodestar/web/recovery.py": "f2e409d9dfeb6a362ae1eba9e63077406066e099b4751465fa641e3303935c52",
+          "tests/test_web_memory.py": "442b451d81e662077c6704f0801d8c17dfb4d4f11a820ba13a3ed3f394ed8983",
+          "tests/test_learning_context.py": "c185246d6a30fab133022106b43e573066736f314fa4c8f307a94fe8e2d4e91f",
+          "tests/test_scope.py": "550a0c158c1ba7139aa247e27a5e7e5940981cbba27129adeeb6f7a26d7fc696",
+          "tests/test_context_audit.py": "f6405250916289b7655fc07fd1260c8ae0f731ba5f5ebb534bc964822d1efb56"
+        }
+      }
+    },
+    "context-design.md": {
+      "category": "记忆与上下文",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "memory-design.md",
+        "dialogue-harness.md"
+      ],
+      "code": [
+        "lodestar/agent/conversation.py",
+        "lodestar/agent/dialogue.py",
+        "lodestar/web/chat_runs.py",
+        "lodestar/web/agenda.py",
+        "lodestar/web/static/context-panel.mjs",
+        "lodestar/web/static/engineering-handoff.mjs",
+        "lodestar/time_context.py",
+        "lodestar/agent/continuation.py",
+        "lodestar/agent/evidence.py"
+      ],
+      "tests": [
+        "tests/test_context_audit.py",
+        "tests/test_learning_context.py",
+        "tests/test_personal_workflow.py",
+        "tests/web_engineering.test.mjs",
+        "tests/test_time_context.py",
+        "tests/test_calendar.py"
+      ],
+      "nav_title": "上下文设计",
+      "nav_order": 50,
+      "nav_section": "core",
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/context-design.md": "1a1a5e77a27d362f9baf29d22237d1b2e8eed2b2867fdff0dd352b62a4fb7ff7",
+          "lodestar/agent/conversation.py": "1237c69849c8f8bd10ca97890d5d724dc7665d8a3a62621c4eabbebd27808261",
+          "lodestar/agent/dialogue.py": "407cd9ac416fa4d42a61f7c2860de80b0cfa7561a372841b9d362aa61cb2b00e",
+          "lodestar/web/chat_runs.py": "0c0ac84df1a8e0340e4ddb7584e2df4052fcaf1286d307e96f14b29924f8561a",
+          "lodestar/web/agenda.py": "3466c2182797151fc0a7784b5697fff3ddd50716cd9bb678dd54c98497852b17",
+          "lodestar/web/static/context-panel.mjs": "5dd7ad4cd3c7ac6bd90af4e8bd83e2540c2129a25ec3e0b28cba0bf117145dd9",
+          "lodestar/web/static/engineering-handoff.mjs": "53caac1683c7f8bd00a2078c8c0bfbc4b66e089c0acdd19de8676f5a18f3866d",
+          "lodestar/time_context.py": "b277341fbcaddb8370487d51ac724e3660c3ccac09f90b4af3d60f4bcd9175d8",
+          "lodestar/agent/continuation.py": "337eda3bda6e329e3bc44035ea4ea27f3422941f6a90c15e0d789cced57a8ee6",
+          "lodestar/agent/evidence.py": "db5e97dd04c67adf12a61f1c264cdd2076669af4876a8a77b3fe9c12a005c6bc",
+          "tests/test_context_audit.py": "f6405250916289b7655fc07fd1260c8ae0f731ba5f5ebb534bc964822d1efb56",
+          "tests/test_learning_context.py": "c185246d6a30fab133022106b43e573066736f314fa4c8f307a94fe8e2d4e91f",
+          "tests/test_personal_workflow.py": "31ff545162507054b530a8b924eb5edf5e346cd6a33193aff44ecef8d494f250",
+          "tests/web_engineering.test.mjs": "7c9673c5492ab55dd5c8c7d494f0002871bfd27b8d3f41fa3e46b3ef2c79672e",
+          "tests/test_time_context.py": "173f347f04868ae0448bb8890f2e74a9f6c060cb8febd26ef61d1522e86372f1",
+          "tests/test_calendar.py": "178572415ddfe7afb4a58558769665ee673d92cc8798d9d023f660059f98e652"
+        }
+      }
+    },
+    "projects-design.md": {
+      "category": "记忆与上下文",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "memory-design.md",
+        "local-work-assistant.md"
+      ],
+      "code": [
+        "lodestar/web/projects.py",
+        "lodestar/web/project_files.py",
+        "lodestar/web/vaults.py",
+        "lodestar/tools/project_context.py",
+        "lodestar/project_sources.py"
+      ],
+      "tests": [
+        "tests/test_project_workspaces.py",
+        "tests/test_project_files.py",
+        "tests/test_project_context.py",
+        "tests/test_project_acceptance.py"
+      ],
+      "nav_title": "项目与资料",
+      "nav_order": 60,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/projects-design.md": "51f151a33316c002a6210b263758798b3afb71cb483a1883fbee42fa95057307",
+          "lodestar/web/projects.py": "09f871dcf9cc18e771c3da1b20372f86b494daa77160d0d9fedbeec50350b0ca",
+          "lodestar/web/project_files.py": "b31f2f63efd93fdb0dd8609e50d097c5a3447844fc020ed7851369020cb58849",
+          "lodestar/web/vaults.py": "ffac8aa24b5e6b1dad40a26be5841764efe8a531a3b639bf0dcfa73a7820a870",
+          "lodestar/tools/project_context.py": "b0a4277fb5fcd2e3b17e599a9df13eb279d694f6c9ec75a84d3cf0f4c4be612a",
+          "lodestar/project_sources.py": "9380c72a3a22fd65abc1d34c358c714ae5c51c090959199dd0e5db3a19b11518",
+          "tests/test_project_workspaces.py": "57247b50a92c2fb2c2a1f1d731330f92808513a85e8aed7e786588f2d4b967b1",
+          "tests/test_project_files.py": "8237518b01d533f0291b1d1f90f38794ad62a13174b0c80d80881c6edda7d650",
+          "tests/test_project_context.py": "79a92803b374cb5aa307204219d7038621b02f321240a175a8950a54f7a2f415",
+          "tests/test_project_acceptance.py": "4dc7be6f7d05b734cc8809a058691c78f302c2d6be2cd3e7181e5557d2558e9f"
+        }
+      }
+    },
+    "papers-design.md": {
+      "category": "研究与实验",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "retrieval-reliability.md",
+        "experiments-design.md"
+      ],
+      "code": [
+        "lodestar/web/paper_hub.py",
+        "lodestar/web/paper_notes.py",
+        "lodestar/agent/exposure.py",
+        "lodestar/web/chat_runs.py",
+        "lodestar/web/tools.py",
+        "lodestar/web/http_routes.py",
+        "lodestar/memory/papers.py",
+        "lodestar/web/static/paper-detail.mjs",
+        "lodestar/web/static/paper-study.mjs",
+        "lodestar/web/static/library.mjs",
+        "lodestar/web/static/library.css",
+        "lodestar/web/static/library-views.mjs"
+      ],
+      "tests": [
+        "tests/test_paper_hub.py",
+        "tests/test_paper_impact.py",
+        "tests/test_research_workbench.py",
+        "tests/test_watch.py",
+        "tests/test_user_paper_urls.py",
+        "tests/test_paper_notes.py",
+        "tests/web_paper_study.test.mjs",
+        "tests/test_web.py",
+        "tests/web_paper_detail.test.mjs"
+      ],
+      "nav_title": "论文与研究",
+      "nav_order": 70,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/papers-design.md": "05e21a4cca1483cb73f6ba257596a053aafb0cbbe3bb6a4bf2b080ad610cb2f6",
+          "lodestar/web/paper_hub.py": "a11fa714100059919eb5d40c3f0e83d1a20307a452c747bf73e27adec603272b",
+          "lodestar/web/paper_notes.py": "8934086b5efae77d9c92a08ea2677437ab41032d377ef106245d384a89bd152c",
+          "lodestar/agent/exposure.py": "16696c20f6bfb1cc12ae82716a797260bdba9c008e12a04d466a92abf1f88fe4",
+          "lodestar/web/chat_runs.py": "0c0ac84df1a8e0340e4ddb7584e2df4052fcaf1286d307e96f14b29924f8561a",
+          "lodestar/web/tools.py": "c02f8d07fa3f080f9a2d12c1a482da9bffbe55e3ef1755761c388efc9d9e2279",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "lodestar/memory/papers.py": "c18d8ae232ac18b9cde1278ef1b703a9ed58ef5915880cc78919ff9060eb553d",
+          "lodestar/web/static/paper-detail.mjs": "81ba18ea14a1b2c2f8d455c3a879d2819a661c08d268e8a16b66b4212062ffb3",
+          "lodestar/web/static/paper-study.mjs": "2958132e8f93b11e6628da12971b909e5f48c15f08eab1bb1950c5add0ee0d0d",
+          "lodestar/web/static/library.mjs": "43b11735bf5f353517bac085152a9792cb2b3fd6e2596ae28e466ceb248d03f6",
+          "lodestar/web/static/library.css": "b5e9a081450af7b7a2d944e9ab36c535c53f8615ec105d3155edc105f892a7ae",
+          "lodestar/web/static/library-views.mjs": "d4ecd7d930a26d0ad018c9df86a62933568ae35dbee9950ad999c049a6eec8ee",
+          "tests/test_paper_hub.py": "f100c7306c0d544494e41ae4f38f4f4c25f9bc629fe9a82169daebcd143c9d3e",
+          "tests/test_paper_impact.py": "fb479eeca01b232d0081112a340ee9f1253545ed077a5044f0c5124c5710feb3",
+          "tests/test_research_workbench.py": "f88142b32f8d601314e29802f991996d109123da9707ac9ceec635e8d77592d3",
+          "tests/test_watch.py": "1dae0313c183c87d0465b4a1224f8370615a0b59f22caede42f53ce83f953014",
+          "tests/test_user_paper_urls.py": "6cfecf2e11837c5fbaf29cad79eaa65b5be7bbf8c7ba7afd3cd7b25fda9cb94b",
+          "tests/test_paper_notes.py": "e4e9b4238a391cc2d2e66c53910ada700e0c604cc119db0fe0a414ce0c0addec",
+          "tests/web_paper_study.test.mjs": "22d7f764e356881ed26db5ff14237e3082d3a5272c21b8279b6ceaee210a845f",
+          "tests/test_web.py": "d21da4c2936fd80fc10e67f17195024a99f17569718d58ea3b847867693cb821",
+          "tests/web_paper_detail.test.mjs": "f8781fc69fc44adc5eca98b7808a646319eff7c78734045c3ea26ec3fd1d99d0"
+        }
+      }
+    },
+    "retrieval-reliability.md": {
+      "category": "Harness 与工具",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "papers-design.md",
+        "aliyun-web-search.md"
+      ],
+      "code": [
+        "lodestar/tools/web_search.py",
+        "lodestar/tools/web_read.py",
+        "lodestar/tools/paper_read.py",
+        "lodestar/providers/aliyun_search.py",
+        "lodestar/web/history.py",
+        "lodestar/web/conversation_search.py",
+        "lodestar/agent/dialogue.py",
+        "lodestar/agent/evidence.py",
+        "lodestar/tools/arxiv_client.py",
+        "lodestar/web/retrieval_status.py",
+        "lodestar/web/server.py",
+        "lodestar/web/http_routes.py",
+        "lodestar/web/static/retrieval-status.mjs"
+      ],
+      "tests": [
+        "tests/test_retrieval.py",
+        "tests/test_sources.py",
+        "tests/test_web_search.py",
+        "tests/test_search_recovery.py",
+        "tests/test_tool_failure_paths.py",
+        "tests/test_arxiv_client.py",
+        "tests/test_retrieval_status.py",
+        "tests/retrieval_status_ui.test.mjs"
+      ],
+      "nav_title": "检索与证据",
+      "nav_order": 80,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/retrieval-reliability.md": "1ee9c4a45eb6dc401406a78c490fa62197cc2eb1646c00a19289962e3d0ce90c",
+          "lodestar/tools/web_search.py": "4918a049463be53a87fcec44c328c26d0c5367d70f1b8bf7304e88f92ed1e33d",
+          "lodestar/tools/web_read.py": "f7918420329f4a646d98e73eacaed63fbe03d261c737309a52df1625d42c904c",
+          "lodestar/tools/paper_read.py": "42d9ba4b13be42adace459bcb7731b8f460eff1f08d75e8d1cb5805bc49565f8",
+          "lodestar/providers/aliyun_search.py": "9cd32f95d0cee651c2ca7e5ba121ba342ad1385f8d56f5ac1e886d9beb57bc2e",
+          "lodestar/web/history.py": "fc804a4e0f389de9c767bb102e9b607ece7155300b46882ec8c676963300a38a",
+          "lodestar/web/conversation_search.py": "123fc951bd8c077cdaf5d108d37cb7ab33d038a8820a58dcc6204d872d89abc6",
+          "lodestar/agent/dialogue.py": "407cd9ac416fa4d42a61f7c2860de80b0cfa7561a372841b9d362aa61cb2b00e",
+          "lodestar/agent/evidence.py": "db5e97dd04c67adf12a61f1c264cdd2076669af4876a8a77b3fe9c12a005c6bc",
+          "lodestar/tools/arxiv_client.py": "407730e96dbc8d3a915d0a225f704c2c1611be5f3ab8cd54e86329c9ea6f6c02",
+          "lodestar/web/retrieval_status.py": "dffa1ef135b55b3ac44e54412e1069874c22c55910fa12191d68664d7dbad07e",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "lodestar/web/static/retrieval-status.mjs": "609c20ef74c1e6b86552b84478b9b21f9ff2f0d82eb4198936c2d96a13789d56",
+          "tests/test_retrieval.py": "901d61729c4c816472753258e3d45817c7d3ccd45827bc218c99257948ab255c",
+          "tests/test_sources.py": "46ba78a72b9a59d5364cccf75210af7913a21b2f249321095463a129e4d12172",
+          "tests/test_web_search.py": "397f82942ba26c439cc779de927ce8902afeb18d3c9c17aeca0700927f70b455",
+          "tests/test_search_recovery.py": "2c3c95da0433d3cf08aeec787f17808ad3886a75ec9b220859f3ed3b777157a6",
+          "tests/test_tool_failure_paths.py": "847ec337d59ca519b2a1d5a7e3bceaa609741c9562a2cf1fc6f0b32ab731524e",
+          "tests/test_arxiv_client.py": "eec3a10611274586fbb829884de1cc368b50dc92abb70a1571bfbfca26ba91cc",
+          "tests/test_retrieval_status.py": "3c7864c3848574c081f46312d2897a44b93b19880a36608ba79adfe829f423b6",
+          "tests/retrieval_status_ui.test.mjs": "f8b7fa46e1f34ae1765e674e0cc42f8c8f50cf613b45de43a8f8a4a0bcefdfc1"
+        }
+      }
+    },
+    "local-work-assistant.md": {
+      "category": "Harness 与工具",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "dialogue-harness.md",
+        "projects-design.md"
+      ],
+      "code": [
+        "lodestar/web/local_files.py",
+        "lodestar/web/local_commands.py",
+        "lodestar/web/local_command_worker.py",
+        "lodestar/web/local_artifacts.py",
+        "lodestar/web/local_tools.py",
+        "lodestar/web/artifact_review.py",
+        "lodestar/web/static/local-work.mjs",
+        "lodestar/web/static/actions.mjs",
+        "lodestar/agent/dialogue.py",
+        "lodestar/response_copy.py"
+      ],
+      "tests": [
+        "tests/test_local_work.py",
+        "tests/test_runtime_receipts.py",
+        "tests/local_work_ui.test.mjs",
+        "tests/test_html_design.py",
+        "tests/test_native_provider.py"
+      ],
+      "nav_title": "本地工作",
+      "nav_order": 90,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/local-work-assistant.md": "d98900de687e5677ceb805368fcd237c4dbcd9d23e879668aa875e1aca9b8e98",
+          "lodestar/web/local_files.py": "525f69745c999e275d549c3d30ffb25c62c8d228c7c26907551a3682f9eef6f6",
+          "lodestar/web/local_commands.py": "21662e92f17f549c7b3bf0f234d444b0191ecd37d51536e623c0ce27f21ccb3c",
+          "lodestar/web/local_command_worker.py": "a8e2d8c7455da82a2ffe0fe29f60ebb554a1ad96d5dae3a0e2bf206a7fe8a935",
+          "lodestar/web/local_artifacts.py": "a013c2381b9be1714622fcb858ed3a7d03d3d65eb70536f264fbb42cfa5cab33",
+          "lodestar/web/local_tools.py": "1f0f648e17f95c590df61ed52aa6b8d46179787ba8fd5f91dcead43ef3d71896",
+          "lodestar/web/artifact_review.py": "7a2c2530c1789a6bebe668ea58c3b3cb6653162e0eafb462ab5a39c1b26ec456",
+          "lodestar/web/static/local-work.mjs": "05c330aedff436741b75496dbd699b7b4d888b4aa751808a255cb1bdad64170a",
+          "lodestar/web/static/actions.mjs": "cf8ef84d772cb6c56c6000d843b483b37d69c9270f7c1a05f28209bd7644959d",
+          "lodestar/agent/dialogue.py": "407cd9ac416fa4d42a61f7c2860de80b0cfa7561a372841b9d362aa61cb2b00e",
+          "lodestar/response_copy.py": "79445c4df39e8c0076b4ed1c2f50008f194d42df835f6f0bd9f4b29c726e14b6",
+          "tests/test_local_work.py": "17e2f11c7a6bddd40361bf03b5006705bacda90a65aab621f24db9b694509608",
+          "tests/test_runtime_receipts.py": "7367b9f8783df47aae24a1089daa432f301dbaa3eee1caa9b53953e233262412",
+          "tests/local_work_ui.test.mjs": "e1bf1cb302b7567dae44c686c08bba8ce2b0ee1ab5db807bf304c4d3a3d1241b",
+          "tests/test_html_design.py": "699f35b0b260d25bc850042006d183b3759f08f0f021472fbe0c6bf6ba9b2c62",
+          "tests/test_native_provider.py": "a696946d1fd4b57aae4538da8659648f0ff0839a9505c86e156a5afb59d1c916"
+        }
+      }
+    },
+    "models-and-providers.md": {
+      "category": "Harness 与工具",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "dialogue-harness.md",
+        "validation.md"
+      ],
+      "code": [
+        "lodestar/config.py",
+        "lodestar/chat_settings.py",
+        "lodestar/providers/dialogue.py",
+        "lodestar/providers/capabilities.py",
+        "lodestar/web/model_health.py",
+        "lodestar/web/static/model-settings.mjs",
+        "lodestar/llm.py"
+      ],
+      "tests": [
+        "tests/test_model_catalog.py",
+        "tests/test_model_health.py",
+        "tests/test_native_provider.py",
+        "tests/test_model_budget_dashscope.py",
+        "tests/web_models.test.mjs"
+      ],
+      "nav_title": "模型与服务",
+      "nav_order": 100,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/models-and-providers.md": "204265d63327e6d130e6ef4875bb72b8581e959c7f025f151b8aeab8c824a818",
+          "lodestar/config.py": "673830ebd65a3926061878d104667da140d9426e93e85a8588946b1ed6000ab4",
+          "lodestar/chat_settings.py": "8d88f6fcbd32fb8ee43d4ff0c6f93d1e79115b376afb7e348ea4757ad8a71b4d",
+          "lodestar/providers/dialogue.py": "3b2e88aa0268c5fc56ce286a384671fde3120be741c8c77f4e2776b04992de12",
+          "lodestar/providers/capabilities.py": "5ee22503e85d424e1e7ba805514dd7a7f957df57ad8530a754d8f2cb6aa99840",
+          "lodestar/web/model_health.py": "a450b22bb9f47269d0919b83d49cf3f22685f47edb02aa173cd8776ece5c2b8e",
+          "lodestar/web/static/model-settings.mjs": "8ff14c7c460c6c5c715f2b9185ebae2fc98e4c633071cf05274e47770fa5a300",
+          "lodestar/llm.py": "7fd097b37bc7cfaebb35f1541dd3eedd1c81c101baa8563446d358748a03203a",
+          "tests/test_model_catalog.py": "fc231b5f0dec21d76a9a68c475f78288aa4dd365e181f2e3460d4db0aabab361",
+          "tests/test_model_health.py": "a0abc1cd6689b574a56404640acb2f3f6141200204386459642d79e23722ca31",
+          "tests/test_native_provider.py": "a696946d1fd4b57aae4538da8659648f0ff0839a9505c86e156a5afb59d1c916",
+          "tests/test_model_budget_dashscope.py": "f9f1e863aacc29d5c64f929ccce6914fcdb78435aa4e089200babda3099a1278",
+          "tests/web_models.test.mjs": "b2eb80bb1d6a605052ae2b76a6f6d3c58f03926958c1ae061b0dfdd7daf6d8f4"
+        }
+      }
+    },
+    "ui-design.md": {
+      "category": "交互与界面",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "engineering-design.md",
+        "companion-design.md"
+      ],
+      "code": [
+        "lodestar/web/navigation.py",
+        "lodestar/web/static/navigation.mjs",
+        "lodestar/web/static/app.mjs",
+        "lodestar/web/static/message-view.mjs",
+        "lodestar/web/static/actions.mjs",
+        "lodestar/web/static/appearance.js",
+        "lodestar/web/static/engineering.mjs",
+        "lodestar/web/static/style.css",
+        "lodestar/web/term_help.py",
+        "lodestar/web/static/term-help.mjs",
+        "lodestar/web/static/retrieval-status.mjs"
+      ],
+      "tests": [
+        "tests/test_web_navigation.py",
+        "tests/web_navigation.test.mjs",
+        "tests/web_actions.test.mjs",
+        "tests/web_engineering.test.mjs",
+        "tests/web_timeline.test.mjs",
+        "tests/web_composer.test.mjs",
+        "tests/web_drafts.test.mjs",
+        "tests/test_term_help.py",
+        "tests/web_term_help.test.mjs",
+        "tests/retrieval_status_ui.test.mjs"
+      ],
+      "nav_title": "交互设计",
+      "nav_order": 110,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/ui-design.md": "c6ef21e1ed3bdb5d3f6a82ab7d1cb08b2e7119c6642370dae7640f723f5a4fdc",
+          "lodestar/web/navigation.py": "7e4b51e5b1237a26f526d2ea08bf877c109fcd82d04997ba9d7b9b740b7cbcb1",
+          "lodestar/web/static/navigation.mjs": "d9f411b3abed31ab5b52c401b9d138b51e6e277651d5932b01b9401235edefe7",
+          "lodestar/web/static/app.mjs": "b5866775bffe31b64fc4e578e968eb6fc934c7bd3ad60198783bc5f54fcea09f",
+          "lodestar/web/static/message-view.mjs": "c386777006afa08b8acc3bd6bd44d0a58bd3faa5714136cc7b7ea54f4acf7125",
+          "lodestar/web/static/actions.mjs": "cf8ef84d772cb6c56c6000d843b483b37d69c9270f7c1a05f28209bd7644959d",
+          "lodestar/web/static/appearance.js": "e515bacb7391aa50b70a67f3b19f5b0c19252c88ad29f03ec55696a8d812e276",
+          "lodestar/web/static/engineering.mjs": "492c2f25713466cca23933de6a04a445f2e52f740531ed7313732300961bd5e3",
+          "lodestar/web/static/style.css": "2e55e53cdce637003ecde0837905a6cb39587c457b301572dea4fa92c99106ff",
+          "lodestar/web/term_help.py": "34b97e798d8db7b5581fc7ac38f12027cea86e940a7ce5648ea3556170d5cf43",
+          "lodestar/web/static/term-help.mjs": "cc87634064d75313f9f10c830e7ace27732e3e7fd37cf9d7f30fc5611c120de3",
+          "lodestar/web/static/retrieval-status.mjs": "609c20ef74c1e6b86552b84478b9b21f9ff2f0d82eb4198936c2d96a13789d56",
+          "tests/test_web_navigation.py": "af297f5f727f46d906beda6b0418be2edbf88f078ce0b37d7d1be55c1f174998",
+          "tests/web_navigation.test.mjs": "d75f5b3beececa97677610cacf70fbd5f7bbc31e8ba831526ad4fc47b99a2132",
+          "tests/web_actions.test.mjs": "8b888c806d8552cf8a0231a783d86104ed7f793f6c259d191c47a04b974a3321",
+          "tests/web_engineering.test.mjs": "7c9673c5492ab55dd5c8c7d494f0002871bfd27b8d3f41fa3e46b3ef2c79672e",
+          "tests/web_timeline.test.mjs": "cdb89594cb6c42b0fcdce8586dc8cc0fc9549ca356a263ea6a359653ceb4f617",
+          "tests/web_composer.test.mjs": "311ea5a3455202d6b82abb387192663a2e6f9071494c9c2a9669ab604e559466",
+          "tests/web_drafts.test.mjs": "dd30163b8ba5374b17caae7ccfdfdab6e03447bf645a1e60a717b18431471835",
+          "tests/test_term_help.py": "07b68f952ca863ef00fd38bbf0921167c26c4bb7537a3abcafbc11c9e1e07120",
+          "tests/web_term_help.test.mjs": "cb3abbf03a084c07cebba91f88ad02bbc5d9d1ed134391532e32050f8314f864",
+          "tests/retrieval_status_ui.test.mjs": "f8b7fa46e1f34ae1765e674e0cc42f8c8f50cf613b45de43a8f8a4a0bcefdfc1"
+        }
+      }
+    },
+    "engineering-design.md": {
+      "category": "交互与界面",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "engineering-guide.md",
+        "development.md"
+      ],
+      "code": [
+        "lodestar/web/engineering.py",
+        "lodestar/web/engineering_audit.py",
+        "lodestar/web/http_routes.py",
+        "lodestar/web/static/engineering.mjs",
+        "lodestar/web/static/engineering-view.mjs",
+        "lodestar/web/static/engineering-handoff.mjs",
+        "scripts/check_engineering_docs.py"
+      ],
+      "tests": [
+        "tests/test_engineering.py",
+        "tests/test_engineering_audit.py",
+        "tests/web_engineering.test.mjs"
+      ],
+      "nav_title": "工程文档",
+      "nav_order": 120,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/engineering-design.md": "9e3a65e19151e9551ff0ee3459fc3696e240183cfe0a9ec64ab665e83929edd7",
+          "lodestar/web/engineering.py": "881d4177b32932950879a8816b09889b31518183303ec210376ccb8ddab5c91f",
+          "lodestar/web/engineering_audit.py": "1921ed75e0220a34cec0e7f59c9891882988878f305b2d9f839a2d8c7819a07e",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "lodestar/web/static/engineering.mjs": "492c2f25713466cca23933de6a04a445f2e52f740531ed7313732300961bd5e3",
+          "lodestar/web/static/engineering-view.mjs": "3fc1084e26182917eb7d9630ea1e6ca6ec214f13a55508310e32e07c0aa7f701",
+          "lodestar/web/static/engineering-handoff.mjs": "53caac1683c7f8bd00a2078c8c0bfbc4b66e089c0acdd19de8676f5a18f3866d",
+          "scripts/check_engineering_docs.py": "764b1d6eef19f9447dc1d9fcd98226dab8f4867535b5d0b9b8375cb983043e48",
+          "tests/test_engineering.py": "f02a446d72e3537310b6ca5777ccbc30d8d0b191f2fded513ab002b0ef0bbb75",
+          "tests/test_engineering_audit.py": "5930bac2bd896ae10fc21cc154a9370f13cf857a583504e52e12e294189c2c71",
+          "tests/web_engineering.test.mjs": "7c9673c5492ab55dd5c8c7d494f0002871bfd27b8d3f41fa3e46b3ef2c79672e"
+        }
+      }
+    },
+    "operations.md": {
+      "category": "验证与发布",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "development.md",
+        "validation.md"
+      ],
+      "code": [
+        "lodestar/cli.py",
+        "lodestar/web/server.py",
+        "lodestar/web/maintenance.py",
+        "lodestar/web/background.py",
+        "lodestar/config.py"
+      ],
+      "tests": [
+        "tests/test_local_release.py",
+        "tests/test_background_service.py",
+        "tests/test_smoke.py"
+      ],
+      "nav_title": "运行与维护",
+      "nav_order": 130,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/operations.md": "57d5a39018ebcd7b353b25ed7633ef7b81d3984ba02f7583a81d577ea0846a2a",
+          "lodestar/cli.py": "1eb282a7a7a6957be82d90b427f912248c436c3c1d784b64af57a642cde5e5eb",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/maintenance.py": "a132d8d9cabe6e464578fcd057a1e53fb341b5275c198fb1da72bb68fb18be09",
+          "lodestar/web/background.py": "e473dfde3e6e61f0f02209f7b961482577fa432e9033a60d169447ba3f413410",
+          "lodestar/config.py": "673830ebd65a3926061878d104667da140d9426e93e85a8588946b1ed6000ab4",
+          "tests/test_local_release.py": "df5a68899e7eb4672a30d2039585d5f328440ba74378b5e75f455157456f0d93",
+          "tests/test_background_service.py": "e644910070c21cb7e2b2a51587f1f842ad4d7ea569a40f1329b0d4af91731f5e",
+          "tests/test_smoke.py": "7533ff7648c488bb081ebc5868e502a7c5ca47ed6e7399f0638cf849ce6d0fb3"
+        }
+      }
+    },
+    "development.md": {
+      "category": "验证与发布",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "validation.md",
+        "engineering-design.md"
+      ],
+      "code": [
+        "lodestar/cli.py",
+        "lodestar/web/server.py",
+        "lodestar/web/chat_runs.py",
+        "pyproject.toml",
+        "package.json",
+        ".github/workflows/tests.yml",
+        "scripts/check_engineering_docs.py"
+      ],
+      "tests": [
+        "tests/test_web_dispatch.py",
+        "tests/test_runtime_initialization.py",
+        "tests/test_engineering_audit.py"
+      ],
+      "nav_title": "开发约定",
+      "nav_order": 140,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/development.md": "9b2df0549d26b40dbf6ddda3f6a6b05e6df33ceefbdf39a155b7d78d898f1f1c",
+          "lodestar/cli.py": "1eb282a7a7a6957be82d90b427f912248c436c3c1d784b64af57a642cde5e5eb",
+          "lodestar/web/server.py": "ee2c4daeaece2a3e7549164e9d7ad7053a66d68208c671c915917256678a1a3a",
+          "lodestar/web/chat_runs.py": "0c0ac84df1a8e0340e4ddb7584e2df4052fcaf1286d307e96f14b29924f8561a",
+          "pyproject.toml": "9f9d1a0452f294bb2fdf35fa3c94b0749ef1f543cbed49e3bfe85a9baa56e217",
+          "package.json": "17ad72743bd4765407b620f7513b7ab962cc398d860b63422effa345c8549c01",
+          ".github/workflows/tests.yml": "f6fc87a2c198104c43457d0e7625f103e7b1ad1844b6fc113fc3ce38430f3639",
+          "scripts/check_engineering_docs.py": "764b1d6eef19f9447dc1d9fcd98226dab8f4867535b5d0b9b8375cb983043e48",
+          "tests/test_web_dispatch.py": "bd663f7de436334bded38352c986019503113342a9903e0ca77967292943a5f9",
+          "tests/test_runtime_initialization.py": "de2e297c222c7ed0dcabf0dfb379ff895ccb040fe28ef9c3274a38a232aa4d84",
+          "tests/test_engineering_audit.py": "5930bac2bd896ae10fc21cc154a9370f13cf857a583504e52e12e294189c2c71"
+        }
+      }
+    },
+    "validation.md": {
+      "category": "验证与发布",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "development.md",
+        "models-and-providers.md"
+      ],
+      "code": [
+        "scripts/eval_workspace.py",
+        "scripts/eval_dialogue.py",
+        "scripts/quality_fixtures.py",
+        "scripts/public_paper_fixtures.py",
+        "scripts/preflight_public_release.py",
+        "scripts/check_engineering_docs.py",
+        "scripts/quality_fixture_model.py"
+      ],
+      "tests": [
+        "tests/test_quality_acceptance.py",
+        "tests/test_public_quality.py",
+        "tests/test_quality_fixtures.py",
+        "tests/test_local_work.py",
+        "tests/test_engineering_audit.py"
+      ],
+      "nav_title": "验证方法",
+      "nav_order": 150,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/validation.md": "8a400847c9c643714ecf7190340afe1b5450c8052c709dd673c9a3ea8bd8c888",
+          "scripts/eval_workspace.py": "bb51de39da4a601b706d4edd0003bb1b6b5120a6ca1270171e9484664744719a",
+          "scripts/eval_dialogue.py": "a61b6e2a518ca87b024e4ba1591c1701ac981384b3532433eacfa67fba6af8fd",
+          "scripts/quality_fixtures.py": "251832332cf6985608cce36f84db84927311ed4adba46389dd664323b73efd7a",
+          "scripts/public_paper_fixtures.py": "208ba69159064cda744e45e5462fc213d810d9d68cca0dd394b4a70acc838d47",
+          "scripts/preflight_public_release.py": "2f6d14d1c89312c463e114facc91bc4a81d193d1c7b86484a42558c5c781a16b",
+          "scripts/check_engineering_docs.py": "764b1d6eef19f9447dc1d9fcd98226dab8f4867535b5d0b9b8375cb983043e48",
+          "scripts/quality_fixture_model.py": "137d557d5481e817eddfcf443b47d20520bf7d9d98c3d574ee6b0e3a23a925d6",
+          "tests/test_quality_acceptance.py": "0988222f257c54d704ddf459784e7fecc4e1a0a33ffeac3b48de5a906da7c2bb",
+          "tests/test_public_quality.py": "e67586c70ff2a7240e40fc69e6b8bd42f8bc08bc575afb8a1409363c9acafedb",
+          "tests/test_quality_fixtures.py": "f4f4566228c782d5668dd5637b0d2f7131025273cf3e5fc41c40b4d8a0202fc2",
+          "tests/test_local_work.py": "17e2f11c7a6bddd40361bf03b5006705bacda90a65aab621f24db9b694509608",
+          "tests/test_engineering_audit.py": "5930bac2bd896ae10fc21cc154a9370f13cf857a583504e52e12e294189c2c71"
+        }
+      }
+    },
+    "experiments-design.md": {
+      "category": "研究与实验",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "dialogue-harness.md",
+        "validation.md"
+      ],
+      "code": [
+        "lodestar/agent/loop.py",
+        "lodestar/experiment.py",
+        "lodestar/eval/paired.py",
+        "lodestar/eval/context_policy.py",
+        "lodestar/eval/context_audit.py",
+        "lodestar/build/__init__.py",
+        "lodestar/cli.py"
+      ],
+      "tests": [
+        "tests/test_paired.py",
+        "tests/test_context_policy.py",
+        "tests/test_context_policy_cli.py",
+        "tests/test_pipeline_demo.py",
+        "tests/test_lifecycle.py"
+      ],
+      "nav_title": "研究与实验",
+      "nav_order": 160,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/experiments-design.md": "1504977e789727e02253705199e23c4ed5fd12edf2574e3a447fd8429ed7aa58",
+          "lodestar/agent/loop.py": "af4e1024a9460c536aecde599a3d8b886d453a121ae8b594fb85c518100a8a5a",
+          "lodestar/experiment.py": "47d06faa62dbc042cabef0333043571ba1dfea3332d9e4a811e1ef59da9c473e",
+          "lodestar/eval/paired.py": "dd30e9ffd4e066c3f2b98fd0678659cf18c647a48a156dc7fafbce9d599fb120",
+          "lodestar/eval/context_policy.py": "065b8103c91d580a15671ee09567e18e74354d358be8228c13d304487b184969",
+          "lodestar/eval/context_audit.py": "8b6c70279441a4609ea4a6ac3514c8273cd0d673ad0d902311e14125f033916e",
+          "lodestar/build/__init__.py": "940216191206bcb53dccafe55e404eb807d0244831ddec8c2be6d3e3b1a426d8",
+          "lodestar/cli.py": "1eb282a7a7a6957be82d90b427f912248c436c3c1d784b64af57a642cde5e5eb",
+          "tests/test_paired.py": "0a5ca0035d1f52c8bc52065364371dcf5d7d19f185c98cd8cc44d3feac00d10a",
+          "tests/test_context_policy.py": "7eda04669725317898d8dda484e9b4091d1b93f47b8f130b4758d3ea9823d724",
+          "tests/test_context_policy_cli.py": "a48d0b6a7d6c9fc9d703cea917c56e0fa801e4d90de929f406aec8b7437660ea",
+          "tests/test_pipeline_demo.py": "6b359a6884f293a40d6e9832709b4ae97b5b31de1bef9e181fbc9f2d946e6f13",
+          "tests/test_lifecycle.py": "b0d06f66dfb0b8deb72cedd61a495c499cf96daacbd8ed50eb5d4b34dd657493"
+        }
+      }
+    },
+    "aliyun-web-search.md": {
+      "category": "Harness 与工具",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "retrieval-reliability.md",
+        "models-and-providers.md"
+      ],
+      "code": [
+        "lodestar/providers/aliyun_search.py",
+        "lodestar/providers/search_quota.py",
+        "lodestar/tools/web_search.py",
+        "lodestar/config.py"
+      ],
+      "tests": [
+        "tests/test_aliyun_search.py",
+        "tests/test_web_search.py"
+      ],
+      "nav_title": "阿里搜索适配",
+      "nav_order": 170,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/aliyun-web-search.md": "fa41b448a1e6e478bb4fe1db9fb420f14271e6efc90b73d56011aa9d076c25cf",
+          "lodestar/providers/aliyun_search.py": "9cd32f95d0cee651c2ca7e5ba121ba342ad1385f8d56f5ac1e886d9beb57bc2e",
+          "lodestar/providers/search_quota.py": "c91ff4395e81e8148dfb9427cbb503103e3f4316289bf2e927bf229b2fe51b57",
+          "lodestar/tools/web_search.py": "4918a049463be53a87fcec44c328c26d0c5367d70f1b8bf7304e88f92ed1e33d",
+          "lodestar/config.py": "673830ebd65a3926061878d104667da140d9426e93e85a8588946b1ed6000ab4",
+          "tests/test_aliyun_search.py": "ce4451c1b36927ba19deed6de32506af8e0b7c14bd44cbe1094733d99ab46029",
+          "tests/test_web_search.py": "397f82942ba26c439cc779de927ce8902afeb18d3c9c17aeca0700927f70b455"
+        }
+      }
+    },
+    "companion-design.md": {
+      "category": "交互与界面",
+      "design_status": "accepted",
+      "implementation_status": "unchecked",
+      "related": [
+        "ui-design.md"
+      ],
+      "code": [
+        "lodestar/desktop/__init__.py",
+        "lodestar/desktop/LoloDesktop.cs",
+        "lodestar/web/static/companion.mjs",
+        "lodestar/web/http_routes.py"
+      ],
+      "tests": [
+        "tests/test_desktop_companion.py",
+        "tests/web_companion.test.mjs"
+      ],
+      "nav_title": "小 lolo",
+      "nav_order": 180,
+      "verification": {
+        "reviewed_at": "2026-11-27",
+        "files": {
+          "docs/companion-design.md": "401467b6f4be3347658504e833bebbd17711acf2aa985fe1dde37f98c02b79e0",
+          "lodestar/desktop/__init__.py": "3ca10b4327c5e8ce91cca4952d670fd7b00c7c82a837a819e7a286826d301695",
+          "lodestar/desktop/LoloDesktop.cs": "0c6505ba423bb0c356ca5e10e43c63e4334080bb8897ea54e25bc2da88ffde0a",
+          "lodestar/web/static/companion.mjs": "d1e62c6875eac5478bf639b3a689119b36647766088f6c0f92b4e5090b2b4515",
+          "lodestar/web/http_routes.py": "d701be235dd96433440584c4d3f5b48273ad5ee72e8a2b25089a7fd53bdd242e",
+          "tests/test_desktop_companion.py": "7cc135520b32e9c852e6a26b0a25e895c867f5d896af943d275bc8a4160e3aab",
+          "tests/web_companion.test.mjs": "8ec70d2e078ab263ccb1166bd1c37eb31b625ca9d8e3b97982b1f3e51654f225"
+        }
+      }
+    }
+  },
+  "aliases": {
+    "agent-development.md": "development.md",
+    "agent-long-term-plan.md": "agent-prd.md",
+    "agent-mvp-runbook.md": "operations.md",
+    "chat-response-experience.md": "ui-design.md",
+    "chat-usage.md": "ui-design.md",
+    "context-policy-investigation.md": "experiments-design.md",
+    "demo-recording-runbook.md": "validation.md",
+    "demo-recording-v2.md": "validation.md",
+    "lolo-avatar.md": "companion-design.md",
+    "lolo-companion.md": "companion-design.md",
+    "lookup-handoff.md": "dialogue-harness.md",
+    "main-chat-ui.md": "ui-design.md",
+    "paired-experiments.md": "experiments-design.md",
+    "paper-impact.md": "papers-design.md",
+    "papers-and-conversation-search.md": "papers-design.md",
+    "proactive-paper-discovery.md": "papers-design.md",
+    "product-update-20261113.md": "agent-prd.md",
+    "reference-followups.md": "dialogue-harness.md",
+    "research-scaffold-rationale.md": "experiments-design.md",
+    "V0-design.md": "agent-architecture.md",
+    "v0-local-release-20261023.md": "operations.md",
+    "v0-model-selection-20261023.md": "models-and-providers.md",
+    "v0-next-features-20261026.md": "agent-prd.md",
+    "v0-project-memory-20261026.md": "memory-design.md",
+    "v0-quality-cases.md": "validation.md",
+    "v0-quality-plan-20261017.md": "validation.md",
+    "web-ui.md": "ui-design.md"
+  }
+}

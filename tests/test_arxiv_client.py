@@ -54,6 +54,50 @@ class ArxivClientTests(unittest.TestCase):
         self.assertTrue(second.cache_hit)
         self.assertEqual(first.fetched_at, second.fetched_at)
 
+    def test_probe_coalesces_across_clients_but_revalidates_cached_metadata(self):
+        with patch('lodestar.tools.arxiv_client.requests.get', return_value=response()) as request:
+            self.client.probe()
+            self.assertIsNone(ArxivClient(self.path,clock=self.clock.time,sleep=self.clock.sleep).probe())
+            self.assertEqual(request.call_count,1)
+            self.clock.now+=301
+            checked=self.client.probe()
+            self.assertFalse(checked.cache_hit)
+            self.assertEqual(request.call_count,2)
+            self.assertEqual(request.call_args.kwargs['timeout'],(6,6))
+            self.assertEqual(request.call_args.kwargs['params'],{'id_list':'1706.03762','max_results':1})
+
+    def test_probe_reuses_recent_real_requests_and_failures_without_retry_storm(self):
+        with patch('lodestar.tools.arxiv_client.requests.get', return_value=response()) as request:
+            self.client.query({'search_query':'actual user search'})
+            self.client.probe()
+            self.assertEqual(request.call_count,1)
+        self.clock.now+=301
+        with patch('lodestar.tools.arxiv_client.requests.get',side_effect=requests.ReadTimeout()) as request:
+            with self.assertRaises(ArxivUnavailable):self.client.probe()
+            self.clock.now+=11
+            self.client.probe()
+            self.assertEqual(request.call_count,1)
+            self.clock.now+=50
+            with self.assertRaises(ArxivUnavailable):self.client.probe()
+            self.assertEqual(request.call_count,2)
+
+    def test_probe_cannot_bypass_provider_retry_after(self):
+        with patch('lodestar.tools.arxiv_client.requests.get', return_value=response(429,headers={'Retry-After':'600'})) as request:
+            with self.assertRaises(ArxivUnavailable):self.client.probe()
+            self.clock.now+=61
+            with self.assertRaises(ArxivUnavailable):self.client.probe()
+            self.assertEqual(request.call_count,1)
+
+    def test_simultaneous_probe_clients_share_one_actual_request(self):
+        with patch('lodestar.tools.arxiv_client.requests.get',return_value=response()):self.client.probe()
+        self.clock.now+=301
+        def check():return ArxivClient(self.path,clock=self.clock.time,sleep=self.clock.sleep).probe()
+        with patch('lodestar.tools.arxiv_client.requests.get',return_value=response()) as request:
+            with ThreadPoolExecutor(2) as pool:
+                values=list(pool.map(lambda _:check(),range(2)))
+            self.assertEqual(request.call_count,1)
+            self.assertEqual(sum(value is None for value in values),1)
+
     def test_rate_limit_cools_all_clients_without_retrying(self):
         with patch('lodestar.tools.arxiv_client.requests.get', return_value=response(429, headers={'Retry-After':'30'})) as request:
             for query in ('agent', 'memory'):

@@ -68,7 +68,9 @@ class MarkupTests(unittest.TestCase):
         result=client.dialogue_step('system',[{'role':'user','content':'lookup'}],[],on_text=emitted.append)
         self.assertEqual(emitted,[])
         self.assertEqual(result['content'],[{'type':'protocol_error','code':'text_tool_call'}])
-        self.assertIn('native tool_calls',transport.post.call_args.kwargs['json']['messages'][0]['content'])
+        self.assertIn('No tools are available',transport.post.call_args.kwargs['json']['messages'][0]['content'])
+        self.assertTrue(client.last_dialogue_observation['text_protocol_error'])
+        self.assertEqual(client.last_dialogue_observation['wire_tool_calls'],0)
 
 class ProtocolLoopTests(unittest.TestCase):
     setUp=fixtures.DialogueTests.setUp
@@ -103,3 +105,51 @@ class ProtocolLoopTests(unittest.TestCase):
         self.assertEqual(caught.exception.code,'tool_protocol')
         handler.assert_called_once_with({'content':'confirmed'})
         self.assertEqual(self.llm.dialogue_step.call_count,3)
+
+    def test_eight_operations_then_broken_final_preserves_sources_and_stops_tool_execution(self):
+        bad={'role':'assistant','content':[{'type':'protocol_error','code':'text_tool_call'}]}
+        self.llm.dialogue_step.side_effect=[
+            calls({'action':'search_papers','queries':['one','two','three']}),
+            calls({'action':'search_papers','queries':['four','five','six']}),
+            calls({'action':'search_web','query':'authority check'}),
+            calls({'action':'search_papers','query':'seventh paper search'}),bad,bad]
+        source={'url':'https://arxiv.org/abs/2611.00001','title':'Candidate','source_type':'paper'}
+        def lookup(ws,name,args):
+            if name=='search_web':return {'sources':[],'error':'Requires verification','failure_kind':'provider_unavailable',
+                                         'error_type':'human_verification','attempts':1}
+            return {'sources':[source]}
+        with fixtures.patch('lodestar.tools.registry.call_tool',side_effect=lookup) as tool:
+            result=self.run_dialogue(max_calls=8)
+        self.assertEqual(tool.call_count,4)
+        self.assertEqual(result['grounding']['search_operations'],8)
+        self.assertEqual(result['grounding']['completion_mode'],'evidence_fallback')
+        self.assertIn('[Candidate]',result['answer'])
+        self.assertNotIn('<dots_function_call>',result['answer'])
+        self.assertTrue(result['assistant_runtime']['available_tools'])
+        for final in self.llm.dialogue_step.call_args_list[-2:]:
+            self.assertEqual(final.args[2],[])
+            packet=final.args[1][0]['content']
+            self.assertIn('"available_tools": []',packet)
+            self.assertIn('"error_type": "human_verification"',packet)
+            self.assertNotIn('Proactively maintain useful memory',final.args[0])
+
+    def test_mid_loop_protocol_failure_finishes_with_evidence_instead_of_research_replay(self):
+        bad={'role':'assistant','content':[{'type':'protocol_error','code':'text_tool_call'}]}
+        self.llm.dialogue_step.side_effect=[calls({'action':'search_papers','query':'one'}),bad,bad,answer('根据已有候选，还不能确认权威性。')]
+        with fixtures.patch('lodestar.tools.registry.call_tool',return_value={'sources':[{'url':'https://example.test/paper','title':'Candidate'}]}) as tool:
+            result=self.run_dialogue(max_calls=5)
+        self.assertEqual(tool.call_count,1)
+        self.assertEqual(self.llm.dialogue_step.call_count,4)
+        self.assertEqual(self.llm.dialogue_step.call_args.args[2],[])
+        self.assertEqual(result['grounding']['completion_mode'],'reserved_answer')
+
+    def test_protocol_fallback_never_replays_a_completed_mutation(self):
+        handler,tools=self.host_tool()
+        bad={'role':'assistant','content':[{'type':'protocol_error','code':'text_tool_call'}]}
+        self.llm.dialogue_step.side_effect=[calls({'action':'host_note','content':'confirmed'}),
+            calls({'action':'search_papers','query':'one'}),bad,bad]
+        with fixtures.patch('lodestar.tools.registry.call_tool',return_value={'sources':[{'url':'https://example.test/paper','title':'Candidate'}]}) as lookup:
+            result=self.run_dialogue(max_calls=2,extra_tools=tools)
+        handler.assert_called_once_with({'content':'confirmed'})
+        lookup.assert_called_once()
+        self.assertEqual(result['grounding']['completion_mode'],'evidence_fallback')

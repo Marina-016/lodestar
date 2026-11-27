@@ -54,7 +54,7 @@ def _task_transcript(ws, item, run, rows):
                 'Source entries are metadata observed by this task, not delivery of their original bodies to the reader.'}
 
 
-def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=True, execution_policy=None):
+def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=True, execution_policy=None, on_progress=None):
     def definition(description, properties, handler, required=()):
         return {'description': description, 'input_schema': {'type': 'object',
             'properties': properties, 'required': list(required), 'additionalProperties': False},
@@ -97,11 +97,15 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                                 'records from no matches; an overview is not necessarily the whole profile.'}}
 
     def manage_paper(args):
-        from lodestar.web import paper_hub
+        from lodestar.web import paper_hub, paper_notes
         check_cancel()
         with app.lock, app.workspace() as ws, ws.conn:
             current=app.item(ws,item['id'])
             paper_hub.sync(ws)
+            def scoped(value):
+                return {**value,'discussions':paper_notes.catalog(ws,value['paper']['id'],item=current,limit=3)}
+            if args['action']=='list' and args.get('id') is not None:
+                return scoped(paper_hub.detail(ws,args['id']))
             if args['action']=='list':
                 return paper_hub.catalog(ws,query=args.get('query',''),status=args.get('status',''))
             if not user_authored:
@@ -126,7 +130,7 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 try:
                     value=paper_hub.edit(ws,update,source='user_message:'+str(user_message['id']))
                 except paper_hub.PaperConflict as conflict:
-                    return {'error':'paper_conflict','message':str(conflict),'applied':False,'current':conflict.current,
+                    return {'error':'paper_conflict','message':str(conflict),'applied':False,'current':scoped(conflict.current),
                         'recovery':'Use current.paper.paper_revision for keywords and current.paper.study_revision for study fields. Preserve concurrent changes; do not guess or increment version numbers. If the requested values are already present, no write is needed.'}
             elif args['action']=='update':
                 raise ValueError('请指定要更新的关键词或学习字段')
@@ -135,12 +139,13 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             app.record_action(ws,run_id,{'action':'manage_paper','id':paper_id,'operation':args['action'],
                 'status':value['paper']['study']['status'],'change':'unchanged' if value.get('unchanged') else 'applied',
                 'changed_fields':value.get('changed_fields',[])})
-            return value
+            return scoped(value)
 
     def manage_memory(args):
         if not user_authored and args.get('scope', 'personal') == 'personal':
             raise ValueError('后台研究只保存任务或项目事实，不更新用户个人记忆')
         check_cancel()
+        if args['action']=='update' and not args.get('id'):raise ValueError('更新需要已有记忆 ID，请先读取记忆')
         with app.lock, app.workspace() as ws, ws.conn:
             current = app.item(ws, item['id'])
             if not user_authored and args.get('id'):
@@ -155,11 +160,30 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 if not args.get('id'):
                     raise ValueError('遗忘需要记忆 ID，请先读取记忆')
                 data['status'] = 'deleted'
-            result = memory.edit(ws, current, data, allow_run=run_id,
-                                 source='conversation', source_message_id=user_message['id'] if user_message else None)
+            duplicate = None
+            if args['action'] in ('save','update'):
+                rows=memory.notes(ws,current,active_only=True)
+                if data.get('id'):
+                    duplicate=next((row for row in rows if row['id']==data['id']),None)
+                elif isinstance(data.get('content'),str):
+                    duplicate=next((row for row in rows if row['scope']==data.get('scope','personal')
+                        and row['content']==data['content'].strip()),None)
+                    if duplicate:data['id']=duplicate['id']
+            unchanged = (duplicate is not None and isinstance(data.get('content',duplicate['content']),str)
+                and data.get('content',duplicate['content']).strip()==duplicate['content']
+                and all(data[key]==duplicate[key] for key in ('tier','priority','kind','scope') if key in data))
+            if unchanged:
+                if user_message:
+                    ws.conn.execute("INSERT OR IGNORE INTO assistant_memory_sources(memory_id,message_id,relation) VALUES(?,?,'supporting')",
+                                    (duplicate['id'],user_message['id']))
+                result={'id':duplicate['id'],'revision':duplicate['revision'],'noop':True,
+                        'note':'This memory already contains the requested information. No change was needed; this request is satisfied. Do not repeat the same write.'}
+            else:
+                result = memory.edit(ws, current, data, allow_run=run_id,
+                                     source='conversation', source_message_id=user_message['id'] if user_message else None)
             app.record_action(ws, run_id, {'action': 'manage_memory', 'id': result['id'],
                 'operation': args['action'],
-                'change': 'deleted' if result.get('deleted') else ('updated' if result.get('context_reset') else 'created'),
+                'change': 'unchanged' if result.get('noop') else 'deleted' if result.get('deleted') else ('updated' if result.get('context_reset') else 'created'),
                 **{k: result[k] for k in ('revision', 'deleted') if k in result}})
             visible = assistant.select_rows(memory.notes(ws, current, active_only=True), message)
             assistant.mark_accessed(ws.conn, visible)
@@ -295,14 +319,14 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             {'query':{'type':'string','minLength':1,'maxLength':200}},search_history,['query']),
         'read_memory': definition('Read visible active personal/project/task facts and your user\'s learning evidence. query is an optional lexical filter; omit it for a bounded overview. Counts cover this space\'s visible notes, the current user\'s events and distinct technology/method profiles. Match counts and truncation flags disclose omitted records. Long evidence may be returned as an explicit omitted-text reference. Empty filtered results do not imply empty memory.',
                                  {'query': {'type': 'string'}}, read_memory),
-        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent: reading does not prove mastery. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status/mastery/note use study_revision. These are independent; never guess/increment versions or use the paper metadata revision for study state. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
+        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. list with id reads bounded discussion notes and user questions for the current scope; consult them when continuing that paper. These are unverified discussion notes, not paper findings or demonstrated mastery; check original evidence before treating a prior explanation as established. Foreground learning discussion is automatically noted after the answer, separately from user-curated notes and mastery. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent: reading does not prove mastery. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status/mastery/note use study_revision. These are independent; never guess/increment versions or use the paper metadata revision for study state. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
             {'action':{'type':'string','enum':['list','save','update']},'id':{'type':'integer'},'revision':{'type':'integer'},'paper_revision':{'type':'integer','minimum':1},'study_revision':{'type':'integer','minimum':1},
              'query':{'type':'string','maxLength':200},'title':{'type':'string','maxLength':300},'url':{'type':'string','maxLength':2000},
              'keywords':{'type':'array','items':{'type':'string','minLength':1,'maxLength':80},'maxItems':30},
              'status':{'type':'string','enum':['inbox','later','reading','read','archived']},
              'mastery':{'type':'string','enum':['unknown','aware','understand','explain','apply']},'note':{'type':'string','maxLength':3000}},manage_paper,['action']),
-        'manage_memory': definition('Paper collections, reading backlogs and later-learning requests belong in manage_paper, not personal memory. Save a user-confirmed memory, or correct/forget one by ID. tier=session expires into a durable P0/P1 note or archives P2 after one inactive day; durable is for cross-session facts. P0 is a core preference/fact, P1 is a reference that becomes stale after 90 days, P2 is a temporary conclusion that becomes stale after 30 days and archives after 180 days. Use only user-provided facts or confirmed project decisions. Never store technology definitions, infer mastery, or turn background reading into user exposure. scope defaults to personal; project requires a bound project; task keeps a local note. Read existing IDs before modifying them.',
-            {'action': {'type': 'string', 'enum': ['save', 'forget']}, 'id': {'type': 'string'},
+        'manage_memory': definition('Paper collections, reading backlogs and later-learning requests belong in manage_paper, not personal memory. Proactively save enduring preferences, explicit personal facts and confirmed project decisions stated by the user; their direct statement is confirmation, without requiring the words remember this or another approval. Skip one-turn requests, guesses and generic knowledge. Read visible memory and update the existing ID for the same subject; preserve unrelated facts. action=update requires an existing id and edits that record in place. Use action=forget only when the user explicitly requests erasure; never forget then save to implement a correction. tier=session expires into a durable P0/P1 note or archives P2 after one inactive day; durable is for cross-session facts. P0 is a core preference/fact, P1 is a reference that becomes stale after 90 days, P2 is a temporary conclusion that becomes stale after 30 days and archives after 180 days. Use only user-provided facts or confirmed project decisions. Never store technology definitions, infer mastery, or turn background reading into user exposure. scope defaults to personal; project requires a bound project; task keeps a local note. Read existing IDs before modifying them.',
+            {'action': {'type': 'string', 'enum': ['save', 'update', 'forget']}, 'id': {'type': 'string'},
              'content': {'type': 'string', 'maxLength': 2000},
              'scope': {'type': 'string', 'enum': ['personal', 'project', 'task']},
              'tier': {'type': 'string', 'enum': ['session', 'durable']},
@@ -328,4 +352,10 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
              'constraints': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'maxItems': 8},
              'external_retrieval': {'type': 'string', 'enum': ['allowed', 'blocked']},
              'project_id': {'type': 'integer', 'minimum': 1}}, create_task, ['name', 'instruction', 'constraints', 'external_retrieval'])
-    return tools
+    from lodestar.web import local_tools
+    tools.update(local_tools.tools(app,item,run_id,check_cancel,definition,user_authored=user_authored,
+        execution_policy=execution_policy,on_progress=on_progress))
+    from lodestar.web import agenda, tool_effects
+    tools.update(agenda.tools(app,item,run_id,check_cancel,definition,user_authored=user_authored))
+    tools['manage_schedule']['reconcile_answer'] = agenda.reconcile_answer
+    return tool_effects.guard(app,item,tools)

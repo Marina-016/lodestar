@@ -1,0 +1,390 @@
+"""论文讨论笔记的来源、范围、异步写入与自评保护。"""
+from dataclasses import replace
+import json
+import sqlite3
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from lodestar.config import Config
+from lodestar.memory import repo
+from lodestar.web import paper_hub,paper_notes
+from lodestar.web.server import WebApp
+from lodestar.web.tools import assistant_tools
+from lodestar.agent.exposure import record_exposure,discussion_blocks
+
+PAPER={'url':'https://arxiv.org/abs/2611.12345','title':'OCR 学习论文','source_type':'paper'}
+QUESTION='CTC 和自回归识别有什么区别？这个机制我还没听懂。'
+ANSWER='## OCR 方法比较\n\n| 方法 | 机制 |\n| --- | --- |\n| CTC | 序列对齐 |\n| Attention | 逐步生成 |'
+NOTE={'paper_url':PAPER['url'],'topic':'OCR 识别方法对比','topics':['CTC','自回归识别'],
+      'block_ids':[0,1],'value_kind':'comparison','information_gain':'new_information','value_delta':'第一次记录 CTC 对齐与 Attention 逐步生成的技术比较。','value_quote':'| CTC | 序列对齐 |',
+      'user_state':'questioned','state_quote':'这个机制我还没听懂','user_quote':'这个机制我还没听懂','answer_quote':'CTC 用序列对齐识别'}
+
+
+class PaperNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.app=WebApp(Config(llm_mode='mock',search_mode='mock',db_path=self.root/'web.db',workspace_dir=self.root))
+    def tearDown(self):self.app.close();self.temp.cleanup()
+    def pair(self,ws,item='main',answer=ANSWER,question=QUESTION):
+        current=self.app.item(ws,item)
+        user=repo.add_message(ws.conn,current['conversation_id'],'user',question)
+        reply=repo.add_message(ws.conn,current['conversation_id'],'assistant',answer)
+        packet=paper_notes.prepare(ws,current,{'paper_focus':PAPER},reply['id'])
+        return current,user,reply,packet
+    def save(self,ws,packet,notes=None):
+        return paper_notes.save(ws,packet,[dict(NOTE)] if notes is None else notes)
+    def test_automatic_note_retains_table_question_and_source_without_mastery_inference(self):
+        with self.app.workspace() as ws,ws.conn:
+            item,user,answer,packet=self.pair(ws)
+            saved=self.save(ws,packet);paper_id=saved[0]['paper_id']
+            value=paper_hub.detail(ws,paper_id)
+            self.assertEqual(value['paper']['study']['status'],'reading')
+            self.assertEqual(value['paper']['study']['mastery'],'unknown')
+            self.assertEqual(value['paper']['study']['note'],'')
+            note=value['discussions']['notes'][0]
+            self.assertIn('| CTC |',note['note'])
+            self.assertEqual(note['user_message_id'],user['id'])
+            self.assertEqual(note['assistant_message_id'],answer['id'])
+            self.assertEqual(note['user_state'],'questioned')
+            self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM learning_events').fetchone()[0],0)
+            self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM assistant_memories').fetchone()[0],0)
+    def test_rerun_is_idempotent_and_does_not_overwrite_prior_note(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws);first=self.save(ws,packet)[0]
+            revision=paper_hub.detail(ws,first['paper_id'])['paper']['study_revision']
+            self.assertEqual(self.save(ws,packet,[{**NOTE,'note':'第二个摘要'}]),[])
+            value=paper_hub.detail(ws,first['paper_id'])
+            self.assertEqual(value['discussions']['total'],1)
+            self.assertEqual(value['paper']['study_revision'],revision)
+            self.assertNotEqual(value['discussions']['notes'][0]['note'],'第二个摘要')
+    def test_missing_value_unselected_quotes_and_repeated_rounds_do_not_become_notes(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            for changes in ({'value_kind':'chat'},{'value_delta':''},{'information_gain':'rewording'},{'information_gain':'repeat'},{'value_quote':'模型编造的新增知识'},{'block_ids':[0]}):
+                self.assertEqual(self.save(ws,packet,[{**NOTE,**changes}]),[])
+            pid=self.save(ws,packet)[0]['paper_id']
+            _,_,_,repeat=self.pair(ws,question='再说一遍刚才的比较。')
+            self.assertEqual(self.save(ws,repeat),[])
+            _,_,_,new_heading=self.pair(ws,answer=ANSWER+'\n\n换个新标题再讲一次。')
+            self.assertEqual(self.save(ws,new_heading,[{**NOTE,'block_ids':[0,1,2]}]),[])
+            self.assertEqual(paper_notes.catalog(ws,pid)['total'],1)
+    def test_over_selected_valid_blocks_keep_only_the_source_anchor_instead_of_copying_the_whole_answer(self):
+        with self.app.workspace() as ws,ws.conn:
+            table='| 路线 | 机制 |\n| --- | --- |\n'+'\n'.join(f'| 路线{i} | 不同机制的具体解释与必要前提{i} |' for i in range(20))
+            paragraphs=['普通补充说明'+str(i) for i in range(12)];paragraphs.insert(3,table)
+            _,_,_,packet=self.pair(ws,answer='\n\n'.join(paragraphs))
+            saved=self.save(ws,packet,[{**NOTE,'block_ids':list(range(13)),'value_quote':table}])
+            self.assertEqual(len(saved),1)
+            note=paper_notes.catalog(ws,saved[0]['paper_id'])['notes'][0]
+            self.assertEqual(note['note'],table)
+            self.assertNotIn('普通补充说明',note['note'])
+            self.assertEqual(len(note['value_quote']),500)
+    def test_a_supplement_updates_one_topic_with_sources_instead_of_making_a_chat_card(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws);saved=self.save(ws,first)[0];pid=saved['paper_id']
+            point='CTC 的条件独立假设限制了直接表达输出字符之间的依赖。'
+            _,_,_,packet=self.pair(ws,answer='## 补充\n\n'+point,question='再解释一下 CTC 的条件独立假设。')
+            update={**NOTE,'existing_topic':saved['topic_id'],'block_ids':[1],
+                'value_kind':'boundary','value_quote':point,'user_state':'discussed','state_quote':''}
+            result=self.save(ws,packet,[update])
+            self.assertEqual(result[0]['action'],'updated')
+            value=paper_notes.catalog(ws,pid)
+            self.assertEqual(value['total'],1);note=value['notes'][0]
+            self.assertIn('| CTC |',note['note']);self.assertIn(point,note['note'])
+            self.assertEqual(note['source_count'],2)
+            self.assertEqual(note['user_state'],'questioned')
+            self.assertEqual(note['user_quote'],NOTE['state_quote'])
+            self.assertNotIn('再解释一下',note['user_quote'])
+    def test_correction_replaces_only_selected_old_blocks_and_deleted_sources_are_not_read(self):
+        with self.app.workspace() as ws,ws.conn:
+            wrong='旧的讨论认为 CTC 必须依靠逐字切分。'
+            _,_,old_reply,first=self.pair(ws,answer='## CTC\n\n'+wrong)
+            saved=self.save(ws,first,[{**NOTE,'value_kind':'mechanism','value_quote':wrong}])[0]
+            correct='CTC 不需要逐字切分，而是通过空白符及折叠规则对齐文字序列。'
+            _,_,_,packet=self.pair(ws,answer='## 纠正\n\n'+correct)
+            existing=packet['papers'][0]['notebook'][0]
+            remove=[b['ref'] for b in existing['blocks'] if wrong in b['text']]
+            update={**NOTE,'existing_topic':saved['topic_id'],'block_ids':[1],'drop_blocks':remove,
+                'value_kind':'correction','value_quote':correct,'user_state':'discussed','state_quote':''}
+            self.assertEqual(len(self.save(ws,packet,[update])),1)
+            note=paper_notes.catalog(ws,saved['paper_id'])['notes'][0]
+            self.assertNotIn(wrong,note['note']);self.assertIn(correct,note['note'])
+            ws.conn.execute('UPDATE messages SET content=? WHERE id=?',('原回答已被纠正',old_reply['id']))
+            note=paper_notes.catalog(ws,saved['paper_id'])['notes'][0]
+            self.assertIn(correct,note['note']);self.assertEqual(note['source_count'],1)
+            self.assertNotIn(NOTE['state_quote'],note['user_quote'])
+            self.assertEqual(note['user_state'],'discussed')
+    def test_topic_updates_require_a_visible_frozen_revision_and_valid_removal_references(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws);saved=self.save(ws,first)[0]
+            a='新的比较补充说明序列对齐的计算开销。'
+            _,_,_,old_packet=self.pair(ws,answer='## 补充\n\n'+a)
+            update={**NOTE,'existing_topic':saved['topic_id'],'block_ids':[1],'value_quote':a}
+            self.assertEqual(self.save(ws,old_packet,[{**update,'existing_topic':999}]),[])
+            self.assertEqual(self.save(ws,old_packet,[{**update,'drop_blocks':['999:0']}]),[])
+            b='另一个新的比较补充了生成式识别的串行开销。'
+            _,_,_,new_packet=self.pair(ws,answer='## 补充\n\n'+b)
+            self.assertEqual(len(self.save(ws,new_packet,[{**update,'value_quote':b}])),1)
+            self.assertEqual(self.save(ws,old_packet,[update]),[])
+            self.assertIn(b,paper_notes.catalog(ws,saved['paper_id'])['notes'][0]['note'])
+    def test_learning_state_can_change_without_copying_an_acknowledgment_or_creating_a_topic(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws);saved=self.save(ws,first)[0]
+            question='这个机制现在我理解了。'
+            _,_,_,packet=self.pair(ws,answer='好，之后继续学。',question=question)
+            update={**NOTE,'existing_topic':saved['topic_id'],'value_kind':'learning_gap',
+                'value_quote':question,'information_gain':'learning_state','user_state':'self_reported','state_quote':question,'block_ids':[]}
+            self.assertEqual(self.save(ws,packet,[{**update,'existing_topic':None}]),[])
+            self.assertEqual(len(self.save(ws,packet,[update])),1)
+            value=paper_hub.detail(ws,saved['paper_id'])
+            self.assertEqual(value['discussions']['total'],1)
+            self.assertEqual(value['discussions']['notes'][0]['user_state'],'self_reported')
+            self.assertNotIn('好，之后继续学',value['discussions']['notes'][0]['note'])
+            self.assertEqual(value['paper']['study']['mastery'],'unknown')
+            _,_,_,again=self.pair(ws,answer='好，之后继续学。',question=question)
+            self.assertEqual(self.save(ws,again,[update]),[])
+    def test_schema_upgrade_preserves_original_note_and_is_idempotent(self):
+        conn=sqlite3.connect(':memory:')
+        try:
+            conn.executescript('''CREATE TABLE paper_discussion_notes (
+                id INTEGER PRIMARY KEY,paper_id INTEGER,assistant_message_id INTEGER,note TEXT);
+                INSERT INTO paper_discussion_notes VALUES(7,84,539,'原有笔记');''')
+            paper_notes.initialize(conn);paper_notes.initialize(conn)
+            self.assertEqual(conn.execute('SELECT id,note,topic_root,omit_blocks,value_kind FROM paper_discussion_notes').fetchone(),
+                (7,'原有笔记',None,'[]','legacy'))
+        finally:conn.close()
+    def test_restructuring_requires_an_explicit_request_a_table_and_replacement_of_old_blocks(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws);saved=self.save(ws,first)[0]
+            table='| 识别法 | 顺序 |\n| --- | --- |\n| CTC | 特征对齐 |\n| Attention | 逐字生成 |'
+            request='把现有比较整理成复习表，替换重复的说明。'
+            _,_,_,packet=self.pair(ws,answer='## 复习表\n\n'+table,question=request)
+            old=packet['papers'][0]['notebook'][0]
+            change={**NOTE,'existing_topic':saved['topic_id'],'information_gain':'structured_review',
+                'review_request_quote':request,'value_delta':'按用户要求统一整理为复习表，替换先前的分散说明。',
+                'block_ids':[1],'value_quote':'| CTC | 特征对齐 |','drop_blocks':[b['ref'] for b in old['blocks']]}
+            self.assertEqual(self.save(ws,packet,[{**change,'drop_blocks':[]}]),[])
+            self.assertEqual(self.save(ws,packet,[{**change,'review_request_quote':'用户没说过的话'}]),[])
+            plain='只是用另一种说法重新讲解同样的识别机制。'
+            _,_,_,plain_packet=self.pair(ws,answer=plain,question=request)
+            self.assertEqual(self.save(ws,plain_packet,[{**change,'block_ids':[0],'value_quote':plain}]),[])
+            self.assertEqual(len(self.save(ws,packet,[change])),1)
+            note=paper_notes.catalog(ws,saved['paper_id'])['notes'][0]
+            self.assertEqual(note['note'],table)
+            self.assertEqual(note['source_count'],2)
+    def test_a_short_continue_request_can_still_have_substantive_new_findings(self):
+        with self.app.workspace() as ws,ws.conn:
+            finding='实验比较补充了不同文档长度下的生成效率趋势，并给出了可回溯的评测记录。'
+            _,_,_,packet=self.pair(ws,answer=finding,question='继续。')
+            saved=self.save(ws,packet,[{**NOTE,'block_ids':[0],'value_kind':'finding','value_quote':finding,
+                'value_delta':'首次保留文档长度与生成效率的实验比较这一知识增量。','user_state':'discussed','state_quote':''}])
+            self.assertEqual(len(saved),1)
+            note=paper_notes.catalog(ws,saved[0]['paper_id'])['notes'][0]
+            self.assertEqual(note['note'],finding);self.assertEqual(note['user_quote'],'')
+    def test_an_assistant_guess_is_not_a_user_learning_state(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws);saved=self.save(ws,first)[0]
+            _,_,_,packet=self.pair(ws,answer='你已经理解了这个机制。',question='我现在掌握得怎么样？')
+            guess={**NOTE,'existing_topic':saved['topic_id'],'value_kind':'learning_gap',
+                'information_gain':'learning_state','value_quote':'你已经理解了这个机制',
+                'value_delta':'助手判断用户已经理解了这个机制，尝试改变学习状态。',
+                'user_state':'self_reported','state_quote':'你已经理解了这个机制','block_ids':[]}
+            self.assertEqual(self.save(ws,packet,[guess]),[])
+            value=paper_hub.detail(ws,saved['paper_id'])
+            self.assertEqual(value['discussions']['notes'][0]['user_state'],'questioned')
+            self.assertEqual(value['paper']['study']['mastery'],'unknown')
+    def test_invalid_paper_quotes_state_and_oversized_fields_cannot_write(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            for changes in ({'paper_url':'https://arxiv.org/abs/2611.99999'}, {'user_state':'mastered'}, {'block_ids':[999]},
+                            {'topics':['x'*81]}):
+                self.assertEqual(self.save(ws,packet,[{**NOTE,**changes}]),[],changes)
+            self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM paper_discussion_notes').fetchone()[0],0)
+    def test_model_cannot_fabricate_user_quotes_or_replace_host_bound_sources(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,user,answer,packet=self.pair(ws)
+            pid=self.save(ws,packet,[{**NOTE,'user_quote':'从未说过的自评','answer_quote':'捏造的结论'}])[0]['paper_id']
+            note=paper_notes.catalog(ws,pid)['notes'][0]
+            self.assertEqual(note['user_quote'],NOTE['state_quote'])
+            self.assertEqual(note['answer_quote'],ANSWER)
+            self.assertNotIn('从未说过的自评',str(note))
+    def test_note_body_is_always_extracted_and_extra_valid_topics_are_bounded(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            pid=self.save(ws,packet,[{**NOTE,'topics':['知识点'+str(i) for i in range(10)],'note':'虚构结论，不应被保存'}])[0]['paper_id']
+            value=paper_notes.catalog(ws,pid)['notes'][0]
+            self.assertEqual(value['note'],ANSWER)
+            self.assertEqual(len(value['topics']),6)
+            self.assertNotIn('虚构结论',str(value))
+    def test_state_without_actual_user_support_stays_discussed(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            pid=self.save(ws,packet,[{**NOTE,'state_quote':'我已完全掌握'}])[0]['paper_id']
+            self.assertEqual(paper_notes.catalog(ws,pid)['notes'][0]['user_state'],'discussed')
+    def test_code_blocks_keep_blank_lines_and_model_reads_disclose_truncation(self):
+        blocks=discussion_blocks('## 示例\n\n```python\nprint(1)\n\nprint(2)\n```\n\n说明')
+        self.assertEqual(len(blocks),3)
+        self.assertIn('print(1)\n\nprint(2)',blocks[1]['text'])
+        with self.app.workspace() as ws,ws.conn:
+            item,_,_,packet=self.pair(ws,answer='## 长段落\n\n'+'机制说明。'*700)
+            pid=self.save(ws,packet,[{**NOTE,'value_kind':'mechanism','value_quote':'机制说明。'*3}])[0]['paper_id']
+            self.assertGreater(len(paper_notes.catalog(ws,pid)['notes'][0]['note']),2400)
+            model=paper_notes.catalog(ws,pid,item=item)['notes'][0]
+            self.assertEqual(len(model['note']),2400)
+            self.assertTrue(model['note_truncated'])
+
+    def test_concurrent_manual_edits_keep_note_self_assessment_and_status(self):
+        with self.app.workspace() as ws,ws.conn:
+            paper_id=paper_hub.remember(ws,PAPER,kind='manual',ref='fixture')
+            _,_,_,packet=self.pair(ws)
+            paper_hub.update(ws,{'id':paper_id,'revision':1,'status':'later','mastery':'understand','note':'用户手写笔记'})
+            self.save(ws,packet)
+            state=paper_hub.detail(ws,paper_id)['paper']['study']
+            self.assertEqual((state['status'],state['mastery'],state['note']),('later','understand','用户手写笔记'))
+    def test_reading_completion_uses_user_source_preserves_self_assessment_and_is_idempotent(self):
+        with self.app.workspace() as ws,ws.conn:
+            pid=paper_hub.remember(ws,PAPER,kind='manual',ref='fixture')
+            paper_hub.update(ws,{'id':pid,'revision':1,'status':'reading','mastery':'aware','note':'我的笔记'})
+            _,user,reply,packet=self.pair(ws,question='这篇论文我已经读完了，先结束这篇。')
+            update={'paper_ref':0,'status':'read','user_quote':'这篇论文我已经读完了'}
+            result=paper_notes.save_study(ws,packet,[update])
+            self.assertTrue(result[0]['applied'])
+            state=paper_hub.detail(ws,pid)['paper']['study']
+            self.assertEqual((state['status'],state['mastery'],state['note']),('read','aware','我的笔记'))
+            self.assertEqual(ws.conn.execute('SELECT source FROM paper_study_changes ORDER BY id DESC LIMIT 1').fetchone()[0],'discussion:'+str(reply['id']))
+            self.assertEqual(paper_notes.save_study(ws,packet,[update]),[])
+            self.assertEqual(paper_hub.detail(ws,pid)['paper']['study_revision'],state['revision'])
+    def test_reading_update_rejects_unsupported_quotes_stale_versions_and_changed_sources(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,answer,packet=self.pair(ws)
+            update={'paper_ref':0,'status':'read','user_quote':'我已经读完了'}
+            self.assertEqual(paper_notes.save_study(ws,packet,[update]),[])
+            update['user_quote']='这个机制我还没听懂'
+            self.assertEqual(paper_notes.save_study(ws,packet,[{**update,'status':'mastered'}]),[])
+            for ref in (True,-1,99,'0'):
+                self.assertEqual(paper_notes.save_study(ws,packet,[{**update,'paper_ref':ref}]),[])
+            pid=paper_hub.remember(ws,PAPER,kind='manual',ref='fixture')
+            paper_hub.update(ws,{'id':pid,'revision':1,'status':'later'})
+            self.assertEqual(paper_notes.save_study(ws,packet,[update]),[])
+            _,_,answer,packet=self.pair(ws)
+            ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(answer['id'],))
+            self.assertEqual(paper_notes.save_study(ws,packet,[update]),[])
+            self.assertEqual(paper_hub.detail(ws,pid)['paper']['study']['status'],'later')
+    def test_explicit_defer_is_not_undone_by_a_discussion_note_in_the_same_turn(self):
+        with self.app.workspace() as ws,ws.conn:
+            pid=paper_hub.remember(ws,PAPER,kind='manual',ref='fixture')
+            paper_hub.update(ws,{'id':pid,'revision':1,'status':'later'})
+            _,_,_,packet=self.pair(ws,question='这个 CTC 对比先记着，这篇以后再学。')
+            updates=paper_notes.save_study(ws,packet,[{'paper_ref':0,'status':'later','user_quote':'这篇以后再学'}])
+            self.assertFalse(updates[0]['applied'])
+            paper_notes.save(ws,packet,[NOTE],preserve_reading={r['paper_id'] for r in updates})
+            self.assertEqual(paper_hub.detail(ws,pid)['paper']['study']['status'],'later')
+    def test_changed_deleted_or_retired_source_does_not_write(self):
+        for mode in ('edited','superseded','retired','foreign'):
+            with self.subTest(mode=mode),self.app.workspace() as ws,ws.conn:
+                _,user,answer,packet=self.pair(ws)
+                if mode=='edited':ws.conn.execute('UPDATE messages SET content=? WHERE id=?',('修改后的回答',answer['id']))
+                if mode=='superseded':ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(answer['id'],))
+                if mode=='retired':ws.conn.execute("UPDATE web_items SET context_after=? WHERE id='main'",(answer['id'],))
+                if mode=='foreign':ws.conn.execute("UPDATE web_items SET owner='foreign' WHERE id='main'")
+                self.assertEqual(self.save(ws,packet),[])
+                ws.conn.execute("UPDATE web_items SET owner='local',context_after=0 WHERE id='main'")
+    def test_saved_source_edits_hide_note_and_history_boundary_blocks_model_read(self):
+        with self.app.workspace() as ws,ws.conn:
+            item,user,answer,packet=self.pair(ws);pid=self.save(ws,packet)[0]['paper_id']
+            ws.conn.execute("UPDATE web_items SET context_after=? WHERE id='main'",(answer['id'],))
+            self.assertEqual(paper_notes.catalog(ws,pid)['total'],1)
+            self.assertEqual(paper_notes.catalog(ws,pid,item=item)['total'],0)
+            ws.conn.execute('UPDATE messages SET content=? WHERE id=?',('已经纠正的内容',answer['id']))
+            self.assertEqual(paper_notes.catalog(ws,pid)['total'],0)
+    def test_project_notes_are_not_returned_to_unrelated_model_scope(self):
+        task=self.app.create('项目阅读')
+        with self.app.workspace() as ws,ws.conn:
+            project=ws.conn.execute("INSERT INTO projects(name,description,created_at,updated_at) VALUES('项目甲','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").lastrowid
+            ws.conn.execute('UPDATE web_items SET project_id=? WHERE id=?',(project,task))
+            _,_,_,packet=self.pair(ws,task);pid=self.save(ws,packet)[0]['paper_id']
+            main=self.app.item(ws,'main')
+            self.assertEqual(paper_notes.catalog(ws,pid)['total'],1)
+            self.assertEqual(paper_notes.catalog(ws,pid,item=main)['total'],0)
+            ws.conn.execute("UPDATE web_items SET project_id=? WHERE id='main'",(project,))
+            self.assertEqual(paper_notes.catalog(ws,pid,item=self.app.item(ws,'main'))['total'],1)
+    def test_tool_reads_scoped_notes_and_pagination_keeps_distinct_topics(self):
+        with self.app.workspace() as ws,ws.conn:
+            for i in range(4):
+                point=f'第{i}种识别机制有自己独立的对齐与解码行为。'
+                _,_,_,packet=self.pair(ws,answer=f'## 主题{i}\n\n'+point)
+                pid=self.save(ws,packet,[{**NOTE,'topic':f'识别机制{i}','value_quote':point}])[0]['paper_id']
+            first=paper_notes.catalog(ws,pid,limit=2)
+            second=paper_notes.catalog(ws,pid,limit=2,before=first['next_before'])
+            self.assertEqual(len({n['id'] for n in first['notes']+second['notes']}),4)
+            self.assertIsNone(second['next_before'])
+            current=self.app.item(ws,'main')
+        tool=assistant_tools(self.app,current,'lookup','继续论文',lambda:None)['manage_paper']['handler']
+        value=tool({'action':'list','id':pid})
+        self.assertEqual(value['discussions']['total'],4)
+        self.assertEqual(len(value['discussions']['notes']),3)
+    def test_single_existing_audit_handles_discussion_without_paper_body(self):
+        class Audit:
+            calls=0
+            def complete_json(self,role,system,payload,**kwargs):
+                self.calls+=1;data=json.loads(payload)
+                self.assertions=(role,data)
+                return {'items':[],'notes':[NOTE]}
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws);audit=Audit();saved=[]
+            result=record_exposure(ws,audit,None,self.app.user(),ANSWER,[],goal=QUESTION,
+                discussion_papers=packet['papers'],on_discussion=lambda notes:saved.extend(self.save(ws,packet,notes)))
+            self.assertEqual(result,[]);self.assertEqual(audit.calls,1);self.assertEqual(len(saved),1)
+            self.assertEqual(audit.assertions[1]['discussion_papers'][0]['url'],PAPER['url'])
+            self.assertEqual(audit.assertions[1]['explanation_blocks'][1]['text'],ANSWER.split('\n\n')[1])
+
+    def test_same_audit_updates_reading_even_without_a_new_knowledge_note(self):
+        class Audit:
+            calls=0
+            def complete_json(self,role,system,payload,**kwargs):
+                self.calls+=1
+                return {'items':[],'notes':[],'study_updates':[{'paper_ref':0,
+                    'status':'read','user_quote':'这篇我读完了'}]}
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws,question='这篇我读完了，下次看另一篇。')
+            audit=Audit();saved=[]
+            record_exposure(ws,audit,None,self.app.user(),ANSWER,[],goal='这篇我读完了，下次看另一篇。',
+                discussion_papers=packet['papers'],on_notebook=lambda value:saved.extend(paper_notes.save_study(ws,packet,value['study_updates'])))
+            self.assertEqual(audit.calls,1);self.assertEqual(saved[0]['status'],'read')
+            self.assertEqual(paper_hub.detail(ws,saved[0]['paper_id'])['discussions']['total'],0)
+
+    def test_foreground_reply_automatically_records_notes_without_a_remember_request(self):
+        calls=[]
+        class Audit:
+            def __init__(self,config):self.config=config
+            def close(self):pass
+            def complete_json(self,role,system,payload,**kwargs):
+                calls.append(role);return {'items':[],'notes':[NOTE]}
+        self.app.llm_factory=Audit
+        def gather(ws,llm,context,project_id,**callbacks):
+            answer=ANSWER+'\n\n[OCR 学习论文]('+PAPER['url']+')'
+            callbacks['on_text'](answer)
+            return {**context,'papers':[PAPER], 'answer':answer,'grounding':{},'dialogue_events':[]}
+        with patch('lodestar.agent.dialogue.gather',side_effect=gather):
+            run=self.app.submit('main',QUESTION,'automatic-study-note')
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                value=self.app.events(run,0)
+                if value['run']['status']=='completed':break
+                time.sleep(.01)
+            self.assertEqual(value['run']['status'],'completed')
+            self.app.close()
+        with self.app.workspace() as ws:
+            row=ws.conn.execute('SELECT paper_id FROM paper_discussion_notes').fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(paper_hub.detail(ws,row[0])['discussions']['total'],1)
+            result=json.loads(ws.conn.execute('SELECT result FROM web_runs WHERE id=?',(run,)).fetchone()[0])
+            self.assertEqual(result['paper_notes_status'],'recorded')
+            self.assertEqual(calls,['learning_exposure'])
+
+
+if __name__=='__main__':unittest.main()

@@ -5,7 +5,7 @@ import {stamp} from './library-views.mjs';
 import {initializeNavigation,showFormError,clearFormError,revealDetail} from './navigation.mjs';
 initializeNavigation();
 const $=s=>document.querySelector(s),token=$('meta[name="lodestar-token"]').content;
-const params=new URLSearchParams(location.search),isHistory=location.pathname==='/history';
+const params=new URLSearchParams(location.search);
 let projectId=Number(params.get('project'))||0,library,current=null,page=1,total=0,editing=null,epoch=0,detailEpoch=0,pending=false;
 async function api(path,data){const r=await fetch(path,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json','X-Lodestar-Token':token}:{},body:data?JSON.stringify(data):undefined});const v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成');return v;}
 function notice(text,error=false){
@@ -17,7 +17,7 @@ function emptyState(title,text,link=''){
  return `<div class="library-empty"><strong>${esc(title)}</strong>${esc(text)}${link}</div>`;
 }
 function syncProjectControls(){
- $('#entry-detail').hidden=!isHistory&&!projectId;$('#entry-list').closest('.library-layout').classList.toggle('inbox-overview',!isHistory&&!projectId);
+ $('#entry-detail').hidden=!projectId;$('#entry-list').closest('.library-layout').classList.toggle('inbox-overview',!projectId);
  $('#add-paper').disabled=pending;
  for(const id of ['add-watch','check-watches']){$('#'+id).disabled=!projectId||pending;$('#'+id).hidden=!projectId;}
  $('#project-filter').disabled=false;
@@ -30,11 +30,10 @@ function selectRow(attribute,id){
 }
 function clearDetail(){
  ++detailEpoch;current=null;
- $('#entry-detail').innerHTML=`<div class="library-placeholder">${isHistory?'选择一条搜索结果，查看原始消息。':'选择一篇论文，查看阅读证据和项目研究。'}</div>`;
+ $('#entry-detail').innerHTML=`<div class="library-placeholder">选择一篇论文，查看阅读证据和项目研究。</div>`;
 }
 function updateURL(){
  const q=new URLSearchParams();if(projectId)q.set('project',projectId);
- const query=$('#search-query').value.trim();if(isHistory&&query)q.set('query',query);
  history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));
 }
 
@@ -46,44 +45,26 @@ async function load(){
  $('#entry-list').setAttribute('aria-busy','true');$('#list-summary').textContent='正在读取…';
  try{
   let result;
-  if(isHistory){
-   const query=$('#search-query').value.trim();if(!query){
-    total=0;$('#list-summary').textContent='搜索所有保留的对话消息';$('#pagination').innerHTML='';
-    $('#entry-list').innerHTML=emptyState('找回曾经讨论过的内容','输入论文名、技术名或记得的原词，再按 Enter 搜索。可以按项目缩小范围。');return;
-   }
-   const q=new URLSearchParams({query,page:String(page)});if(projectId)q.set('project',projectId);
-   result=await api('/api/history?'+q);if(version!==epoch)return;total=result.total;
-   $('#entry-list').innerHTML=result.matches.map(m=>`<button class="library-row" data-message="${m.id}" data-item="${esc(m.item_id)}"><strong>${esc(m.item_name)} · ${m.role==='user'?'用户':'助手'} #${m.id}</strong><span class="row-text">${esc(m.excerpt)}</span><span class="row-meta">${stamp(m.created_at)}${m.truncated?' · 匹配片段':''}</span></button>`).join('');
-  }else{
-   if(!projectId){
-    const q=new URLSearchParams({page:String(page)});if($('#inbox-state').value)q.set('status',$('#inbox-state').value);
-    result=await api('/api/papers?'+q);if(version!==epoch)return;total=result.total;
-    $('#watches').innerHTML=$('#jobs').innerHTML='';
-    $('#entry-list').innerHTML=result.papers.map(p=>`<a class="library-row paper-row" href="/papers?paper=${p.id}"><strong>${esc(p.title)}</strong><span class="row-meta">${esc(readingStates[p.study.status])} · 自评：${esc(masteryStates[p.study.mastery])} · ${Number(p.evidence_count)} 条学习记录</span><span class="paper-tags">${p.keywords.slice(0,4).map(k=>`<i>${esc(k)}</i>`).join('')}</span></a>`).join('')||emptyState('还没有论文','对话中引用过的论文和收藏会出现在这里。也可以直接添加论文链接。');
-    $('#list-summary').textContent=total+' 篇论文 · 全部来源';
-    $('#pagination').innerHTML=total>40?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/40)}</span><button class="subtle" data-page="${page+1}" ${page*40>=total?'disabled':''}>下一页</button>`:'';return;
-   }
-   result=await api('/api/research?project='+projectId+'&page='+page);if(version!==epoch)return;total=result.total;
-   $('#entry-list').innerHTML=result.papers.map(p=>`<button class="library-row" data-paper="${p.id}"><strong>${esc(p.source.title||p.source.url)}</strong><span class="row-meta">${esc(stateLabel(p.state))} · ${p.reading?'有保存的'+(p.reading.read_depth==='full'?'正文片段':'阅读片段'):'未保存阅读证据'}</span></button>`).join('');
-   $('#watches').innerHTML=result.watches.map(w=>`<div class="commit-row"><span>${esc(w.query)} · ${w.interval_hours}小时 · ${w.enabled?'已启用':'已暂停'}</span><button class="subtle" data-watch="${w.id}" data-enabled="${!w.enabled}">${w.enabled?'暂停':'恢复'}</button></div>`).join('');
-   $('#jobs').hidden=!result.jobs.length;
-   $('#jobs').innerHTML='<h3>最近操作</h3>'+result.jobs.map(j=>`<details class="revision-entry"><summary>${esc(actionLabel(j.action))} · ${esc(stateLabel(j.status))}</summary><p class="fineprint">${stamp(j.created_at)} · 操作状态不代表语义验收通过</p><pre class="readme-preview">${esc(j.result)}</pre></details>`).join('');
+  if(!projectId){
+   const q=new URLSearchParams({page:String(page)});if($('#inbox-state').value)q.set('status',$('#inbox-state').value);
+   result=await api('/api/papers?'+q);if(version!==epoch)return;total=result.total;
+   $('#watches').innerHTML=$('#jobs').innerHTML='';
+   $('#entry-list').innerHTML=result.papers.map(p=>`<a class="library-row paper-row" href="/papers?paper=${p.id}"><strong>${esc(p.title)}</strong><span class="row-meta">${esc(readingStates[p.study.status])} · 自评：${esc(masteryStates[p.study.mastery])} · ${Number(p.evidence_count)} 条学习记录</span><span class="paper-tags">${p.keywords.slice(0,4).map(k=>`<i>${esc(k)}</i>`).join('')}</span></a>`).join('')||emptyState('还没有论文','对话中引用过的论文和收藏会出现在这里。也可以直接添加论文链接。');
+   $('#list-summary').textContent=total+' 篇论文 · 全部来源';
+   $('#pagination').innerHTML=total>40?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/40)}</span><button class="subtle" data-page="${page+1}" ${page*40>=total?'disabled':''}>下一页</button>`:'';return;
   }
-  $('#list-summary').textContent=total+(isHistory?' 条匹配消息':' 篇项目论文');
-  if(!total)$('#entry-list').innerHTML=isHistory?emptyState('没有找到匹配的消息','试试更短的原词，或切换到所有项目。'):emptyState('这里还没有论文','点击「收藏论文」保存链接，或添加论文订阅，持续关注一个研究方向。');
+  result=await api('/api/research?project='+projectId+'&page='+page);if(version!==epoch)return;total=result.total;
+  $('#entry-list').innerHTML=result.papers.map(p=>`<button class="library-row" data-paper="${p.id}"><strong>${esc(p.source.title||p.source.url)}</strong><span class="row-meta">${esc(stateLabel(p.state))} · ${p.reading?'有保存的'+(p.reading.read_depth==='full'?'正文片段':'阅读片段'):'未保存阅读证据'}</span></button>`).join('');
+  $('#watches').innerHTML=result.watches.map(w=>`<div class="commit-row"><span>${esc(w.query)} · ${w.interval_hours}小时 · ${w.enabled?'已启用':'已暂停'}</span><button class="subtle" data-watch="${w.id}" data-enabled="${!w.enabled}">${w.enabled?'暂停':'恢复'}</button></div>`).join('');
+  $('#jobs').hidden=!result.jobs.length;
+  $('#jobs').innerHTML='<h3>最近操作</h3>'+result.jobs.map(j=>`<details class="revision-entry"><summary>${esc(actionLabel(j.action))} · ${esc(stateLabel(j.status))}</summary><p class="fineprint">${stamp(j.created_at)} · 操作状态不代表语义验收通过</p><pre class="readme-preview">${esc(j.result)}</pre></details>`).join('');
+  $('#list-summary').textContent=total+' 篇项目论文';
+  if(!total)$('#entry-list').innerHTML=emptyState('这里还没有论文','点击「收藏论文」保存链接，或添加论文订阅，持续关注一个研究方向。');
   if(current)selectRow('data-paper',current.paper.id);
-  const size=isHistory?20:40;
+  const size=40;
   $('#pagination').innerHTML=total>size?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/size)}</span><button class="subtle" data-page="${page+1}" ${page*size>=total?'disabled':''}>下一页</button>`:'';
  }catch(error){if(version===epoch){$('#list-summary').textContent='读取失败，请重试';notice(error.message,true);}}
  finally{if(version===epoch)$('#entry-list').removeAttribute('aria-busy');}
-}
-async function openMessage(item,id){
- const version=++detailEpoch;
- try{const m=await api('/api/history-message?item='+encodeURIComponent(item)+'&message='+id);if(version!==detailEpoch)return;selectRow('data-message',id);
- $('#entry-detail').innerHTML=`<h2>${esc(m.item_name)} · 消息 #${m.id}</h2><p class="fineprint">${esc(m.role)} · ${stamp(m.created_at)}${m.truncated?' · 仅显示前24000字符':''}</p><pre class="evidence-text">${esc(m.content)}</pre><a class="text-link" href="/?item=${encodeURIComponent(m.item_id)}">回到所属对话 ↗</a>`;
- revealDetail();
- const q=new URLSearchParams(location.search);q.set('item',item);q.set('message',id);history.replaceState(null,'','/history?'+q);
- }catch(error){notice(error.message,true);}
 }
 async function openPaper(id){
  const expected=projectId,version=++detailEpoch;
@@ -107,7 +88,7 @@ async function job(action){
  notice('已提交操作 '+id.id.slice(0,8)+'；未自动重试。点击刷新查看结果。');
 }
 function editPlan(n=null){editing=n;for(const [key,id] of [['title','name'],['hypothesis','hypothesis'],['protocol','protocol'],['observation','observation'],['decision','decision']])$('#plan-'+id).value=n?.[key]||(key==='decision'?'undecided':'');$('#plan-dialog').showModal();}
-$('#entry-list').onclick=e=>{const b=e.target.closest('button');if(b?.dataset.paper)openPaper(Number(b.dataset.paper));if(b?.dataset.message)openMessage(b.dataset.item,Number(b.dataset.message));};
+$('#entry-list').onclick=e=>{const b=e.target.closest('button');if(b?.dataset.paper)openPaper(Number(b.dataset.paper));};
 $('#entry-detail').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.libraryPaper)mutate(async()=>{await api('/api/paper-library',{action:'attach_inbox',project_id:projectId,recommendation_id:Number(b.dataset.libraryPaper)});notice('已加入论文资料库；未下载论文或调用模型。');});if(b.dataset.job)mutate(()=>job(b.dataset.job));if(b.dataset.state)mutate(async()=>{await api('/api/research-state',{project_id:projectId,paper_id:current.paper.id,state:b.dataset.state});await openPaper(current.paper.id);});if(b.hasAttribute('data-new-plan'))editPlan();if(b.dataset.editPlan)editPlan(current.notes.find(n=>n.id===Number(b.dataset.editPlan)));};
 $('#filters').onsubmit=e=>{e.preventDefault();page=1;clearDetail();updateURL();notice('');load();};
 $('#project-filter').onchange=()=>{projectId=Number($('#project-filter').value)||0;page=1;clearDetail();$('#inbox-state').hidden=!!projectId;syncProjectControls();updateURL();notice('');load();};
@@ -125,24 +106,21 @@ for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener(
 function closeNav(restore=false){if(restore)$('#menu').focus();$('#sidebar').classList.remove('open');$('#nav-backdrop').hidden=true;$('#main').inert=false;$('#menu').setAttribute('aria-expanded','false');}
 $('#menu').onclick=()=>{if($('#sidebar').classList.contains('open'))return closeNav();$('#sidebar').classList.add('open');$('#nav-backdrop').hidden=false;$('#main').inert=true;$('#menu').setAttribute('aria-expanded','true');$('#sidebar a').focus();};$('#nav-backdrop').onclick=()=>closeNav(true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeNav(true);if(e.key==='Tab'&&$('#sidebar').classList.contains('open')){const links=[...$('#sidebar').querySelectorAll('a[href],button:not([disabled])')].filter(e=>e.getClientRects().length),first=links[0],last=links.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
-$('#research-controls').hidden=isHistory;$('#search-query').hidden=$('#search-button').hidden=isHistory?false:true;
-$('#search-query').previousElementSibling.hidden=!isHistory;
-$('#page-title').textContent=$('#page-name').textContent=isHistory?'搜索对话':'研究收件箱';
+$('#page-title').textContent=$('#page-name').textContent='研究收件箱';
 document.title='Lodestar · '+$('#page-name').textContent;
-$('#search-query').value=params.get('query')||'';clearDetail();syncProjectControls();
-$('#page-description').textContent=isHistory?'找回旧讨论及原消息。':'对话、学习记录和项目推荐里的论文，集中在这里。';
+clearDetail();syncProjectControls();
+$('#page-description').textContent='对话、学习记录和项目推荐里的论文，集中在这里。';
 $('#inbox-state').onchange=()=>{page=1;clearDetail();load();};
 $('#inbox-state').hidden=!!projectId;
 try{
  library=await api('/api/library');
  if(!library.projects.some(p=>p.id===projectId))projectId=0;
- if(isHistory&&!params.get('project'))projectId=0;
  $('#project-filter').innerHTML='<option value="0">全部来源</option>'+library.projects.map(p=>`<option value="${p.id}" ${p.id===projectId?'selected':''}>${esc(p.name)}</option>`).join('');
  syncProjectControls();
  const tasks=library.items.filter(i=>i.id!=='main'&&i.status!=='archived');
  $('#task-list').innerHTML=tasks.map(i=>`<a class="nav-item" href="/?item=${encodeURIComponent(i.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5ZM9 8h6M9 12h6M9 16h3"/></svg><span class="task-name">${esc(i.name)}</span></a>`).join('');
- $('#task-count').textContent=tasks.length;$('#tasks-empty').hidden=!!tasks.length;
- await load();if(isHistory&&params.get('message'))await openMessage(params.get('item')||'main',Number(params.get('message')));
+ $('#task-count').textContent=library.items.filter(t=>t.id!=='main').length;$('#tasks-empty').hidden=!!tasks.length;$('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
+ await load();
 }catch(error){notice(error.message,true);}
 
 async function loadBackground(){
@@ -154,8 +132,8 @@ async function loadBackground(){
  }catch(error){notice(error.message,true);}
 }
 $('#notifications').onclick=async e=>{const b=e.target.closest('[data-notification]');if(b){try{await api('/api/notification-read',{id:Number(b.dataset.notification)});await loadBackground();}catch(error){notice(error.message,true);}}};
-if(!isHistory)await loadBackground();
+await loadBackground();
 
-$('#background-panel').hidden=$('#notifications').hidden=isHistory;
+
 
 window.addEventListener('resize',()=>{if(innerWidth>760)closeNav();});

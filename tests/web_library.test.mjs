@@ -29,7 +29,7 @@ test('unsafe repository links and remote commit subjects cannot inject markup',(
     repository:{repository:'javascript:alert(1)',branch:'master',commit_sha:'a'.repeat(40)},
     workspace:{path:'C:/fixture',branch:'master',commit_sha:'a'.repeat(40),commits:[{sha:'b'.repeat(40),subject:'<svg onload=bad>',date:'2026-10-23'}]}},'主对话');
   assert.ok(!html.includes('href="javascript:')); assert.ok(!html.includes('<svg onload='));
-  assert.ok(html.includes('此页不代写代码或自动提交、推送'));
+  assert.ok(html.includes('&lt;svg onload=bad&gt;'));
 });
 test('paper cards keep untrusted metadata inert and do not expose unsafe links',()=>{
   const html=paperDetail({paper:{id:1,title:'<img src=x>',canonical_url:'https://arxiv.org/abs/2601.00001',links:['javascript:bad','https://arxiv.org/abs/2601.00001'],authors:['<svg>'],keywords:['<script>'],metadata_source:'manual'},projects:[],project:null},'main');

@@ -315,6 +315,9 @@ def observed_coverage(turns):
 
 
 def run(config, output_dir, *, scenario='direct', max_model_calls=24, max_total_tokens=None, wait_seconds=180, llm_factory=None, source_packet=None):
+    if scenario == 'quality' and config.llm_mode == 'mock' and llm_factory is None:
+        from scripts.quality_fixture_model import OfflineQualityModel
+        llm_factory = OfflineQualityModel
     if scenario not in ('direct', 'research', 'workspace', 'quality', 'public-quality', 'learning', 'project'):
         raise ValueError('Unknown acceptance scenario')
     if scenario == 'public-quality' and source_packet is None:
@@ -360,7 +363,7 @@ def _run(config, output_dir, *, scenario, max_model_calls, max_total_tokens, wai
     budget = ModelBudget(max_model_calls, max_total_tokens)
     root = Path(output_dir).resolve()
     root.mkdir(parents=True, exist_ok=False)  # Never reuse a real/user database.
-    cfg = replace(config, db_path=root/'web.db', workspace_dir=root, demo_replay=False,
+    cfg = replace(config, db_path=root/'web.db', workspace_dir=root,
                   project_model_allowed_repository='', project_model_allowed_paths=())
     if cfg.search_mode == 'live' and cfg.web_search_backend != 'duckduckgo':
         raise ValueError('Acceptance only allows public search; paid/MCP search is not enabled')

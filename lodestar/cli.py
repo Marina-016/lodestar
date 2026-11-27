@@ -342,14 +342,8 @@ def cmd_build(args, cfg):
 
 
 def _cmd_ui(args, cfg):
-    if args.legacy:
-        if args.data_dir is not None:
-            raise SystemExit('--data-dir 只用于新版本地工作空间，不能与 --legacy 同时使用')
-        from lodestar.ui import serve
-        serve(port=args.port, open_browser=not args.no_browser)
-    else:
-        from lodestar.web.server import serve
-        serve(port=args.port, open_browser=not args.no_browser, config=cfg, data_dir=args.data_dir)
+    from lodestar.web.server import serve
+    serve(port=args.port, open_browser=not args.no_browser, config=cfg, data_dir=args.data_dir)
 
 def cmd_demo(args, cfg):
     from lodestar.demo import seed_demo
@@ -652,7 +646,6 @@ def main(argv=None):
     pf.set_defaults(fn=cmd_frontier)
 
     pui = sub.add_parser("ui", help="本地 Web UI（零依赖，默认 http://127.0.0.1:8123）")
-    pui.add_argument("--legacy", action="store_true", help="打开历史回放界面")
     pui.add_argument("--port", type=int, default=8123)
     pui.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
     pui.add_argument('--data-dir', type=Path, help='独立本地数据目录（默认 workspace/web）')

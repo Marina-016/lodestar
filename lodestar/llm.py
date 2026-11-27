@@ -158,6 +158,7 @@ class LLMClient:
 
     def dialogue_step(self, system, messages, tools, on_text=None, *, tool_choice=None):
         """One native assistant turn, preserving tool calls and result identifiers."""
+        self.last_dialogue_observation = None
         if self.mode == 'mock':
             text = '这是离线对话夹具；实时检索和自主工具调用请使用 live 模式。'
             if on_text:

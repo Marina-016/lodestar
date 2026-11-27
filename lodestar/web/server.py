@@ -4,15 +4,12 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import secrets
 import os
-import socket
 import threading
 import time
-from urllib.parse import parse_qs, urlparse
 import uuid
 import webbrowser
 
@@ -24,12 +21,12 @@ from lodestar.llm import LLMClient, LLMError
 from lodestar.memory import learning, repo
 from lodestar.providers.capabilities import apply_reasoning, reasoning_choices
 from lodestar.web import memory, model_health
-from lodestar.web import projects
+from lodestar.web import projects, chat_runs
+from lodestar.web.http_server import make_server
 from lodestar.project_sources import fetch_snapshot, RepositoryError
 from lodestar import project_workspaces
 from lodestar.web.maintenance import backup_database, workspace_lease
 
-STATIC = Path(__file__).parent / 'static'
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS web_items (
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
@@ -62,7 +59,7 @@ Conflict = memory.MemoryBusy
 class WebApp:
     """An isolated Web database, without migrating or merging existing CLI history."""
     def __init__(self, config, *, agent_factory=ConversationAgent, llm_factory=LLMClient):
-        self.config = replace(config, demo_replay=False)
+        self.config = replace(config)
         self.agent_factory, self.llm_factory = agent_factory, llm_factory
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
@@ -74,13 +71,23 @@ class WebApp:
         self.closing = False
         self.instance_id=uuid.uuid4().hex
         self.scheduler=None
+        from lodestar.web.retrieval_status import ArxivProbe
+        self.retrieval_probe=ArxivProbe()
+        from lodestar.web.term_help import TermHelp
+        self.term_help=TermHelp(self)
         with self.workspace() as ws, ws.conn:
             ws.conn.executescript(SCHEMA)
             ws.conn.executescript(model_health.SCHEMA)
+            from lodestar.web import agenda, tool_effects
+            agenda.initialize(ws)
+            ws.conn.execute(tool_effects.SCHEMA)
             memory.initialize(ws)
             projects.initialize(ws)
             from lodestar.web import paper_hub
             paper_hub.initialize(ws)
+            from lodestar.web import local_files
+            local_files.initialize(ws)
+            local_files.recover(ws)
             from lodestar.web import interruptions
             interruptions.initialize(ws)
             ws.conn.execute("UPDATE web_followups SET status='interrupted',error='服务已重启，补充内容保留，请重新发送' WHERE status IN ('pending','starting')")
@@ -202,7 +209,7 @@ class WebApp:
                 # Presentation only: preserve the original transcript and all
                 # prior execution receipts; a malformed text block is no receipt.
                 value['kind']='error'
-                value['content']='这条旧回复返回了不合法的工具调用文本，没有形成有效回答。原始记录保留，可以基于原问题重新生成。'
+                value['content']='这条旧回复把工具调用写成了文字，lolo没有据此执行新操作。原始记录还在，可以继续提问或重新生成最后一条回答。'
                 metadata={**metadata,'model_error':{'code':'tool_protocol','role':'conversation'},'error_message':value['content']}
                 metadata.pop('partial_answer',None)
         value['metadata'] = self._metadata_preview(metadata) if compact else metadata
@@ -240,10 +247,13 @@ class WebApp:
                 # Completion payload can contain every stored evidence body; the
                 # polling endpoint is the only caller that needs it.
                 run_value.pop('result', None)
+            from lodestar.web import agenda
+            from lodestar.agent import continuity
+            working = continuity.packet(ws.conn, item['conversation_id'], 2**63-1, item['context_after'], '')
             from lodestar.web.interruptions import view as followup_view
             return {'followup':followup_view(ws,item_id),'item': item, 'items': self.task_list(ws),
                     'messages': messages, 'run': run_value, 'notes': notes,
-                    'context_notes': context_notes,
+                    'context_notes': context_notes, 'agenda': agenda.context(ws), 'working_state': working['working_state'],
                     'learning': learning.profile(ws.conn, user_id=self.user(item_id)),
                     'projects': repo.list_projects(ws.conn), 'configuration': snapshot(cfg),
                     'models': selection['models'], 'model_selection': selection,
@@ -588,7 +598,12 @@ class WebApp:
                     previous = json.loads(old['metadata'] or '{}')
                     retired = {'replaced_by_run': run_id, 'source_removed': True, 'run_id': previous.get('run_id'),
                                'run_ids': previous.get('run_ids', []),
-                               'action_receipts': previous.get('action_receipts', [])}
+                               'action_receipts': previous.get('action_receipts', []),
+                               'retry_evidence': previous.get('retry_evidence') or {
+                                   'candidates': previous.get('candidates', []),
+                                   'sources': previous.get('source_details', []),
+                                   'operations': [e for e in previous.get('dialogue_events', []) or []
+                                       if e.get('action') in ('search_papers','discover_papers','search_web','read_webpage','read_paper','verify_paper','get_paper_impact','search_updates')]}}
                     ws.conn.execute("UPDATE messages SET content='',kind='superseded',metadata=? WHERE id=?",
                                     (json.dumps(retired,ensure_ascii=False),old['id']))
             signal = self.cancel_signals[run_id] = threading.Event()
@@ -671,8 +686,11 @@ class WebApp:
             if not isinstance(reference_text, str):
                 reference_text = ''
             message = user['content']
+            target_meta=json.loads(target['metadata'] or '{}')
+            previous_run=ws.conn.execute('SELECT policy FROM web_runs WHERE id=? AND item_id=?',(target_meta.get('run_id'),item_id)).fetchone()
+            retry_policy=json.loads(previous_run['policy']) if previous_run else {}
             return self._submit_locked(item_id, message, key, reference_text=reference_text,
-                                       background=False, policy={}, retry_user_message_id=user['id'])
+                                       background=False, policy=retry_policy, retry_user_message_id=user['id'])
 
     def continue_answer(self, item_id, message_id, key):
         from lodestar.agent.continuation import can_continue
@@ -689,6 +707,8 @@ class WebApp:
                                      (item['conversation_id'],)).fetchone()
             if not target or not latest or latest['id'] != message_id or not can_continue(dict(target)):
                 raise Conflict('只能继续最后一条已有正文、尚未完成的回答')
+            if message_id <= item['context_after']:
+                raise Conflict('这条回答的上下文已失效，已有内容保留，请重新提问')
             # Reserve the run under the same lock as eligibility validation.
             return self._submit_locked(item_id, '继续完成上一条回答', key, reference_text='',
                 background=False, policy={}, continue_message_id=message_id)
@@ -755,6 +775,8 @@ class WebApp:
             for signal in self.cancel_signals.values():
                 signal.set()
             workers = list(self.workers.values()) + list(self.project_workers)
+        self.term_help.close()
+        self.retrieval_probe.close()
         if self.scheduler is not None:self.scheduler.thread.join()
         for worker in workers:
             if worker is not threading.current_thread():
@@ -798,168 +820,26 @@ class WebApp:
 
     @staticmethod
     def action_receipts(ws, run_id):
-        return [json.loads(r['data']) for r in ws.conn.execute(
+        inherited = []
+        run = ws.conn.execute('SELECT item_id,retry_user_message_id FROM web_runs WHERE id=?', (run_id,)).fetchone()
+        if run and run['retry_user_message_id']:
+            for row in ws.conn.execute("SELECT m.metadata FROM messages m JOIN web_items i ON i.conversation_id=m.conversation_id WHERE i.id=? AND m.id>? AND m.kind='superseded' ORDER BY m.id", (run['item_id'],run['retry_user_message_id'])):
+                meta=json.loads(row['metadata'] or '{}')
+                if meta.get('replaced_by_run')==run_id:
+                    inherited.extend(meta.get('action_receipts', []))
+        current = [json.loads(r['data']) for r in ws.conn.execute(
             "SELECT data FROM web_events WHERE run_id=? AND kind='action' ORDER BY id", (run_id,))]
+        unique = {json.dumps(receipt,sort_keys=True,ensure_ascii=False):receipt for receipt in inherited+current}
+        return list(unique.values())
 
     def execute(self, run_id, item, cfg, message, reference_text, signal, background=False,
                 retry_user_message_id=None):
-        started_at = time.time()
-        clock_start = time.monotonic()
-        timing = {'first_text_ms': None, 'phases': []}
-        def check_cancel():
-            if signal.is_set():
-                raise LLMError('Run cancelled by user', code='cancelled', role='conversation')
+        return chat_runs.execute(self, run_id, item, cfg, message, reference_text, signal,
+                                 background, retry_user_message_id)
 
-        with self.workspace(cfg) as ws:
-            llm = None
-            try:
-                with self.lock, ws.conn:
-                    row = ws.conn.execute('SELECT status,policy,retry_user_message_id,continue_message_id FROM web_runs WHERE id=?', (run_id,)).fetchone()
-                    if row['status'] not in ('queued','cancelling'):
-                        return
-                    ws.conn.execute("UPDATE web_runs SET status='running' WHERE id=? AND status='queued'", (run_id,))
-                policy = json.loads(row['policy'])
-                retry_user_message_id = row['retry_user_message_id']
-                continue_message_id = row['continue_message_id']
-                # A queued cancellation still records its input and stopped answer,
-                # but never constructs a provider client or starts inference.
-                llm = None if signal.is_set() else self.llm_factory(cfg)
-                if isinstance(llm, LLMClient):
-                    llm.cancel_signal = signal
-                from lodestar.memory.assistant import mark_accessed, prompt_rows, reconstruct_context, select_rows
-                from lodestar.web.tools import assistant_tools
-                with ws.conn:
-                    recall_query = message + '\n' + reference_text
-                    note_rows = select_rows(memory.notes(ws, item, active_only=True), recall_query)
-                    mark_accessed(ws.conn, note_rows)
-                    note_evidence = reconstruct_context(ws.conn, note_rows, recall_query, item_id=item['id'])
-                notes = prompt_rows(note_rows, note_evidence)
-                def deliver(text):
-                    check_cancel()
-                    if text and timing['first_text_ms'] is None:
-                        timing['first_text_ms'] = round((time.monotonic()-clock_start)*1000)
-                    self.event(ws,run_id,'text',text)
-
-                def progress(action):
-                    check_cancel()
-                    if len(timing['phases']) < 64:
-                        timing['phases'].append({'action':action,'elapsed_ms':round((time.monotonic()-clock_start)*1000)})
-                    self.event(ws,run_id,'progress',action)
-                agent = self.agent_factory(ws,llm)
-                if continue_message_id is not None:
-                    from lodestar.agent.continuation import continue_turn
-                    result = continue_turn(agent,item['conversation_id'],continue_message_id,
-                        user_id=self.user(item['id']),on_text=deliver,on_progress=progress,check_cancel=check_cancel,run_id=run_id)
-                else:
-                    result = agent.turn(item['conversation_id'],message,
-                    user_id=self.user(item['id']), memory_notes=notes, check_cancel=check_cancel,
-                    reference_text=reference_text,
-                    history_after=item['context_after'], track_exposure=False,
-                    execution_policy=policy,
-                    reuse_user_message_id=retry_user_message_id,
-                    assistant_tools=assistant_tools(self, item, run_id, message, check_cancel, user_authored=not background, execution_policy=policy),
-                    on_text=deliver, on_progress=progress)
-                timing['response_ms'] = round((time.monotonic()-clock_start)*1000)
-                result['timing'] = timing
-                scope = {'item_id': item['id'], 'project_id': item['project_id'], 'user_id': self.user(),
-                         'history_after': item['context_after'], 'background': background, 'execution_policy': policy,
-                         'retry_user_message_id': retry_user_message_id,
-                         'memory': [{'id': r['id'], 'scope': r['scope'], 'revision': r['revision']} for r in note_rows]}
-                result['web_context'] = scope
-                result['action_receipts'] = self.action_receipts(ws, run_id)
-                with self.lock, ws.conn:
-                    model_health.observe(ws.conn, cfg, result, llm, started_at)
-                last = ws.conn.execute("SELECT id,metadata FROM messages WHERE conversation_id=? AND role='assistant' AND coalesce(kind,'')<>'superseded' ORDER BY id DESC LIMIT 1", (item['conversation_id'],)).fetchone()
-                # Capture the evidence before releasing the foreground slot. A
-                # subsequent turn can replace session evidence while this worker
-                # records learning in the background.
-                exposure_sources = []
-                if (continue_message_id is None and not background and result.get('status') not in ('error', 'cancelled')
-                        and result.get('route_reason') != 'resolved paper link'):
-                    session = ws.conn.execute('SELECT evidence FROM agent_sessions WHERE conversation_id=?',
-                                              (item['conversation_id'],)).fetchone()
-                    exposure_sources = [s for s in json.loads(session['evidence'])
-                                        if s.get('source_type') == 'paper' and s.get('content')] if session else []
-                if exposure_sources:
-                    result['learning_exposure_status'] = 'pending'
-                if last:
-                    previous = json.loads(last['metadata'])
-                    if continue_message_id is not None:
-                        result['action_receipts'] = previous.get('action_receipts', []) + result['action_receipts']
-                    run_ids = list(dict.fromkeys([*previous.get('run_ids', []), previous.get('run_id'), run_id]))
-                    metadata = {**previous, 'web_context': scope, 'run_id': run_id, 'run_ids': [r for r in run_ids if r],
-                                'action_receipts': result['action_receipts'], 'timing':timing,
-                                **({'learning_exposure_status': 'pending'} if exposure_sources else {})}
-                    with ws.conn:
-                        ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?', (json.dumps(metadata,ensure_ascii=False),last['id']))
-                with self.lock, ws.conn:
-                    status = 'error' if result.get('status') == 'error' else 'completed'
-                    if signal.is_set() or result.get('status') == 'cancelled':
-                        status = 'cancelled'
-                    ws.conn.execute("UPDATE web_runs SET status=?, result=? WHERE id=? AND status IN ('running','cancelling')",
-                        (status,json.dumps(result,ensure_ascii=False),run_id))
-                # The reply is now complete and the next user turn is allowed.
-                # Keep ownership of this worker/client until the optional audit
-                # finishes, without keeping the conversation in 'running'.
-                if status == 'completed' and exposure_sources and last:
-                    self._record_reply_exposure(ws, llm, item, run_id, last['id'],
-                                                message, result['answer'], exposure_sources, signal)
-            except Exception:
-                # Provider bodies and credentials must never become browser diagnostics.
-                with self.lock, ws.conn:
-                    status = 'cancelled' if signal.is_set() else 'error'
-                    answer = '本轮已停止，运行记录已保留。' if signal.is_set() else '本轮未完成，记录已保留。请检查本地服务配置后重试。'
-                    receipts = self.action_receipts(ws, run_id)
-                    last = ws.conn.execute("SELECT role FROM messages WHERE conversation_id=? AND coalesce(kind,'')<>'superseded' ORDER BY id DESC LIMIT 1",
-                                           (item['conversation_id'],)).fetchone()
-                    if last and (last['role'] == 'user' or retry_user_message_id is not None):
-                        repo.add_message(ws.conn, item['conversation_id'], 'assistant', answer,
-                                         metadata={'run_id': run_id, 'status': status, 'action_receipts': receipts})
-                    ws.conn.execute("UPDATE web_runs SET status=?,result=? WHERE id=? AND status IN ('queued','running','cancelling')",
-                        (status,json.dumps({'answer':answer,'action_receipts':receipts},ensure_ascii=False),run_id))
-            finally:
-                try:
-                    from lodestar.web.background import notify
-                    with ws.conn:
-                        terminal=ws.conn.execute('SELECT status FROM web_runs WHERE id=?',(run_id,)).fetchone()
-                        if terminal and terminal[0] not in ('queued','running','cancelling'):
-                            notify(ws.conn,'run:'+run_id,'task',item['id'],terminal[0])
-                finally:
-                    with self.lock:
-                        self.cancel_signals.pop(run_id, None)
-                    if llm is not None:
-                        llm.close()
-
-    def _record_reply_exposure(self, ws, llm, item, run_id, message_id, goal, answer, sources, signal):
-        """Optional post-answer work cannot fail or overwrite the foreground reply."""
-        from lodestar.agent.exposure import record_exposure
-        try:
-            if self.closing or signal.is_set():
-                outcome = {'learning_exposure_status': 'cancelled'}
-            else:
-                task = ws.conn.execute('SELECT task_id FROM agent_sessions WHERE conversation_id=?',
-                                       (item['conversation_id'],)).fetchone()
-                exposure = record_exposure(ws, llm, task['task_id'] if task else None,
-                    self.user(item['id']), answer, sources, goal=goal)
-                outcome = {'learning_exposure': exposure,
-                           'learning_exposure_status': 'recorded' if exposure else 'no_supported_methods'}
-        except Exception as error:
-            outcome = {'learning_exposure_status': 'error', 'learning_exposure_error': type(error).__name__}
-        try:
-            with self.lock, ws.conn:
-                row = ws.conn.execute('SELECT metadata,kind FROM messages WHERE id=?', (message_id,)).fetchone()
-                if row and row['kind'] != 'superseded':
-                    metadata = {**json.loads(row['metadata']), **outcome}
-                    ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?',
-                                    (json.dumps(metadata, ensure_ascii=False), message_id))
-                run = ws.conn.execute('SELECT result FROM web_runs WHERE id=?', (run_id,)).fetchone()
-                if run and not json.loads(run['result']).get('source_removed'):
-                    ws.conn.execute('UPDATE web_runs SET result=? WHERE id=?',
-                        (json.dumps({**json.loads(run['result']), **outcome}, ensure_ascii=False), run_id))
-        except Exception:
-            # The already-committed answer remains complete if optional audit
-            # persistence fails (e.g. shutdown or a transient local DB error).
-            pass
+    def _record_reply_exposure(self, ws, llm, item, run_id, message_id, goal, answer, sources, signal, **kwargs):
+        return chat_runs._record_reply_exposure(self, ws, llm, item, run_id, message_id,
+                                                goal, answer, sources, signal, **kwargs)
 
     def events(self, run_id, after):
         with self.workspace() as ws:
@@ -970,320 +850,10 @@ class WebApp:
             return {'run':dict(row),'events':events}
 
 
-def make_server(app, port=8123):
-    class Handler(BaseHTTPRequestHandler):
-        timeout = 5  # Bound partial headers/bodies, including rejected local clients.
-
-        def log_message(self, *_):
-            pass
-
-        def deny(self, message):
-            # Closing with an unread POST body can reset the TCP connection
-            # before Windows clients observe the 403. Drain only a bounded,
-            # declared body; never parse it or call application/model tools.
-            self.close_connection = True
-            if self.command == 'POST' and not self.headers.get('Transfer-Encoding'):
-                try:
-                    length = int(self.headers.get('Content-Length', '0'))
-                    if 0 < length <= 100000:
-                        self.rfile.read(length)
-                except (OSError, ValueError):
-                    pass
-            return self.respond({'error': message}, 403)
-
-        def respond(self, data, status=200, mime='application/json; charset=utf-8'):
-            body = json.dumps(data,ensure_ascii=False).encode() if mime.startswith('application/json') else data
-            self.send_response(status)
-            self.send_header('Content-Type',mime)
-            self.send_header('Content-Length',str(len(body)))
-            self.send_header('Cache-Control','no-store')
-            self.send_header('X-Content-Type-Options','nosniff')
-            self.send_header('Referrer-Policy','same-origin')
-            policy = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-                      if urlparse(self.path).path == '/diagram.html' else
-                      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
-            self.send_header('Content-Security-Policy', policy)
-            self.end_headers()
-            self.wfile.write(body)
-
-        def dispatch(self, write=False):
-            app = self.server.app
-            expected = {f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
-            if self.headers.get('Host') not in expected:
-                return self.deny('仅支持本机访问')
-            if write and (self.headers.get('X-Lodestar-Token') != app.token or self.headers.get('Origin') not in (None,*('http://'+h for h in expected))):
-                return self.deny('请从本地工作空间提交')
-            parsed = urlparse(self.path)
-            path, query = parsed.path, parse_qs(parsed.query)
-            try:
-                if not write:
-                    if path in ('/','/memory','/papers','/projects','/research','/history'):
-                        template = 'index.html' if path=='/' else 'history.html' if path=='/history' else 'workbench.html' if path=='/research' else 'library.html'
-                        page = (STATIC/template).read_text(encoding='utf-8').replace('__TOKEN__',app.token)
-                        return self.respond(page.encode(),mime='text/html; charset=utf-8')
-                    if path == '/diagram.html':
-                        return self.respond((STATIC/'diagram.html').read_bytes(),mime='text/html; charset=utf-8')
-                    if path in ('/lolo-avatar.png','/lolo-companion.png','/lolo-pajamas.png'):
-                        return self.respond((STATIC/path[1:]).read_bytes(),mime='image/png')
-                    if path == '/companion.mjs':
-                        return self.respond((STATIC/'companion.mjs').read_bytes(),mime='text/javascript; charset=utf-8')
-                    if path == '/impact.mjs':
-                        return self.respond((STATIC/'impact.mjs').read_bytes(),mime='text/javascript; charset=utf-8')
-                    if path == '/response-ui.mjs':
-                        return self.respond((STATIC/'response-ui.mjs').read_bytes(),mime='text/javascript; charset=utf-8')
-                    if path in ('/mermaid.bundle.js','/diagram-frame.js','/diagram-frame.css','/diagrams.mjs','/mermaid-notices.txt','/mermaid.bundle.js.LEGAL.txt'):
-                        mime = 'text/css' if path.endswith('.css') else 'text/plain' if path.endswith('.txt') else 'text/javascript'
-                        return self.respond((STATIC/path[1:]).read_bytes(),mime=mime+'; charset=utf-8')
-                    if path in ('/app.mjs','/history.mjs','/paper-study.mjs','/navigation.mjs','/markdown.mjs','/sources.mjs','/insights.mjs','/actions.mjs','/quote.mjs','/timeline.mjs','/followups.mjs','/stream.mjs','/models.mjs','/library.mjs','/library-views.mjs','/workbench.mjs','/library.css','/style.css','/icon.svg'):
-                        mime = 'text/css' if path.endswith('.css') else 'image/svg+xml' if path.endswith('.svg') else 'text/javascript'
-                        return self.respond((STATIC/path[1:]).read_bytes(),mime=mime+'; charset=utf-8')
-                    if path == '/api/service':
-                        return self.respond({'instance_id':app.instance_id,'pid':os.getpid()})
-                    if path == '/api/companion/status':
-                        from lodestar.desktop import status
-                        with app.workspace() as ws:return self.respond(status(ws.conn))
-                    if path == '/api/background':
-                        from lodestar.web.background import view
-                        with app.workspace() as ws:return self.respond(view(ws))
-                    if path == '/api/state':
-                        return self.respond(app.state(query.get('item',['main'])[0], compact=True))
-                    if path == '/api/message-inspection':
-                        return self.respond(app.message_inspection(query.get('item',['main'])[0],
-                                                                     int(query.get('message',['0'])[0])))
-                    if path in ('/api/conversation-search','/api/conversation-context'):
-                        from lodestar.web import conversation_search
-                        with app.workspace() as ws,ws.conn:
-                            if path.endswith('context'):
-                                return self.respond(conversation_search.context(ws,query.get('item',['main'])[0],int(query.get('message',['0'])[0])))
-                            return self.respond(conversation_search.search(ws,query=query.get('query',[''])[0],project_id=query.get('project',[None])[0],
-                                item_id=query.get('item',[''])[0],role=query.get('role',[''])[0],days=query.get('days',[''])[0],page=int(query.get('page',['1'])[0])))
-                    if path == '/api/papers':
-                        from lodestar.web import paper_hub
-                        with app.lock,app.workspace() as ws,ws.conn:
-                            paper_hub.sync(ws)
-                            if query.get('id'):
-                                return self.respond(paper_hub.detail(ws,int(query['id'][0]),int(query['project'][0]) if query.get('project') else None))
-                            return self.respond(paper_hub.catalog(ws,query=query.get('query',[''])[0],status=query.get('status',[''])[0],mastery=query.get('mastery',[''])[0],
-                                project_id=query.get('project',[None])[0],page=int(query.get('page',['1'])[0])))
-                    if path in ('/api/history','/api/history-message'):
-                        from lodestar.web import history
-                        with app.workspace() as ws,ws.conn:
-                            ws.conn.execute('BEGIN')
-                            if path.endswith('message'):return self.respond(history.message(ws,query.get('item',['main'])[0],int(query.get('message',['0'])[0])))
-                            return self.respond(history.search(ws,query.get('query',[''])[0],project_id=int(query['project'][0]) if query.get('project') else None,
-                                item_id=query.get('item',[None])[0],page=int(query.get('page',['1'])[0])))
-                    if path in ('/api/research','/api/research-paper'):
-                        from lodestar.web import research
-                        with app.workspace() as ws,ws.conn:
-                            project_id=int(query.get('project',['0'])[0]);research.project(ws,project_id)
-                            return self.respond(research.detail(ws,project_id,int(query.get('paper',['0'])[0])) if path.endswith('paper') else
-                                research.catalog(ws,project_id,query.get('state',[''])[0],int(query.get('page',['1'])[0])))
-                    if path in ('/api/vault-notes','/api/vault-note'):
-                        from lodestar.web import vaults
-                        with app.lock,app.workspace() as ws:
-                            project_id=int(query.get('id',['0'])[0]);projects.detail(ws,project_id)
-                            return self.respond(vaults.catalog(ws,project_id,query.get('q',[''])[0]) if path.endswith('notes') else vaults.read(ws,project_id,query.get('path',[''])[0]))
-                    if path == '/api/library':
-                        return self.respond(app.library())
-                    if path == '/api/paper-library':
-                        from lodestar.memory import papers
-                        with app.workspace() as ws:
-                            if query.get('id'):
-                                return self.respond(papers.detail(ws.conn, int(query['id'][0]),
-                                                                  int(query['project'][0]) if query.get('project') else None))
-                            return self.respond(papers.catalog(ws.conn, query=query.get('query',[''])[0],
-                                                              project_id=query.get('project',[None])[0],
-                                                              status=query.get('status',[''])[0],
-                                                              priority=query.get('priority',[''])[0],
-                                                              page=int(query.get('page',['1'])[0])))
-                    if path == '/api/project':
-                        with app.workspace() as ws:
-                            return self.respond(projects.detail(ws,int(query.get('id',['0'])[0])))
-                    if path in ('/api/project-files','/api/project-file-preview'):
-                        from lodestar.web import project_files
-                        with app.lock, app.workspace() as ws:
-                            project_id=int(query.get('id',['0'])[0])
-                            if not repo.get_project(ws.conn,project_id): raise LookupError('找不到项目')
-                            return self.respond(project_files.catalog(ws,project_id) if path.endswith('files') else
-                                project_files.preview(ws,project_id,query.get('path',[''])[0]))
-                    if path == '/api/memory-library':
-                        with app.workspace() as ws, ws.conn:
-                            return self.respond(memory.catalog(ws,query=query.get('query',[''])[0],
-                                scope=query.get('scope',[''])[0],status=query.get('status',[''])[0],
-                                project_id=int(query['project'][0]) if query.get('project') else None,
-                                page=int(query.get('page',['1'])[0])))
-                    if path == '/api/memory-history':
-                        with app.workspace() as ws:
-                            return self.respond(memory.history(ws,query.get('id',[''])[0]))
-                    if path == '/api/learning-library':
-                        text = query.get('query',[''])[0]
-                        if len(text)>200:
-                            raise ValueError('查询过长')
-                        with app.workspace() as ws, ws.conn:
-                            return self.respond(learning.retrieve(ws.conn,user_id=memory.USER,query=text or None,limit=20))
-                    if path == '/api/tasks':
-                        with app.workspace() as ws:
-                            return self.respond({'items': app.task_list(ws)})
-                    if path == '/api/events':
-                        return self.respond(app.events(query.get('run',[''])[0],int(query.get('after',['0'])[0])))
-                    return self.respond({'error':'页面不存在'},404)
-                length = int(self.headers.get('Content-Length','0'))
-                if not 0 < length <= (220000 if path=='/api/vault-note' else 100000):
-                    return self.respond({'error':'请求大小无效'},413)
-                data = json.loads(self.rfile.read(length))
-                if not isinstance(data,dict):
-                    raise ValueError('请求格式无效')
-                if path == '/api/companion/desktop':
-                    from lodestar.desktop import launch
-                    action = data.pop('action', 'show')
-                    if action not in ('show','stop'):
-                        raise ValueError('无效的桌面操作')
-                    return self.respond(launch(app.config.workspace_dir,port=self.server.server_port,
-                        settings=data or None,stop=action=='stop'))
-                if path == '/api/service-stop':
-                    if data.get('instance_id')!=app.instance_id:raise ValueError('实例标识不匹配')
-                    self.respond({'stopping':True})
-                    threading.Thread(target=self.server.shutdown,daemon=True).start()
-                    return
-                if path == '/api/background':
-                    if type(data.get('enabled')) is not bool:raise ValueError('后台状态无效')
-                    with app.lock,app.workspace() as ws,ws.conn:
-                        if app.closing:raise Conflict('服务正在关闭')
-                        ws.conn.execute('UPDATE web_background_settings SET enabled=? WHERE id=1',(int(data['enabled']),))
-                    if data['enabled']:
-                        try:app.start_scheduler()
-                        except RuntimeError:
-                            with app.workspace() as ws,ws.conn:ws.conn.execute('UPDATE web_background_settings SET enabled=0 WHERE id=1')
-                            raise Conflict('后台线程未能启动，开关已关闭；没有自动重试') from None
-                    return self.respond({'ok':True})
-                if path == '/api/notification-read':
-                    with app.workspace() as ws,ws.conn:
-                        if type(data.get('id')) is not int:raise ValueError('通知标识无效')
-                        ws.conn.execute('UPDATE web_notifications SET seen=1 WHERE id=?',(data['id'],))
-                    return self.respond({'ok':True})
-                if path == '/api/research-job':return self.respond({'id':app.research_job(data)},202)
-                if path in ('/api/research-save','/api/research-state','/api/research-watch','/api/plan-note'):
-                    from lodestar.web import research
-                    with app.lock,app.workspace() as ws,ws.conn:
-                        project_id=data.get('project_id');research.project(ws,project_id)
-                        if app.closing or f'project:{project_id}' in app.project_operations:raise Conflict('项目操作中，请稍后')
-                        if path.endswith('save'):return self.respond({'id':research.save_paper(ws,project_id,data)})
-                        if path.endswith('state'):
-                            research.update_state(ws,project_id,data.get('paper_id'),data.get('state'));return self.respond({'ok':True})
-                        if path.endswith('note'):return self.respond(research.plan_note(ws,project_id,data))
-                        if data.get('watch_id'):
-                            if type(data.get('enabled')) is not bool:raise ValueError('订阅状态无效')
-                            changed=ws.conn.execute('UPDATE paper_watches SET enabled=? WHERE id=? AND project_id=?',(int(data['enabled']),data['watch_id'],project_id)).rowcount
-                            if not changed:raise LookupError('订阅不属于此项目')
-                            return self.respond({'ok':True})
-                        from lodestar.agent.watch import subscribe
-                        if not isinstance(data.get('query'),str) or not isinstance(data.get('terms'),list) or not all(isinstance(t,str) for t in data['terms']) or type(data.get('interval_hours')) is not int:raise ValueError('订阅参数无效')
-                        return self.respond(subscribe(ws,project_id,data['query'],data['terms'],data['interval_hours']))
-                if path == '/api/items':
-                    return self.respond({'id':app.create(data.get('name',''), data.get('project_id'))},201)
-                if path == '/api/projects':
-                    return self.respond({'id': app.project(data)},201)
-                if path == '/api/project-save':
-                    return self.respond({'id':app.save_project(data)})
-                if path == '/api/project-file':
-                    from lodestar.web import project_files
-                    with app.lock, app.workspace() as ws, ws.conn:
-                        project_id=data.get('id')
-                        projects.check_revision(ws,project_id,data.get('revision'))
-                        if f'project:{project_id}' in app.project_operations: raise Conflict('项目同步中，请稍后再修改许可')
-                        return self.respond(project_files.save(ws,project_id,data))
-                if path in ('/api/project-local','/api/vault-note'):
-                    from lodestar.web import vaults
-                    with app.lock,app.workspace() as ws,ws.conn:
-                        if app.closing:raise Conflict('服务正在关闭')
-                        if path.endswith('project-local'):return self.respond({'id':vaults.connect(ws,data)},201)
-                        project_id=data.get('id');projects.detail(ws,project_id)
-                        return self.respond(vaults.save(ws,project_id,data))
-                if path == '/api/project-import':
-                    return self.respond({'id':app.import_project(data)})
-                if path == '/api/paper-study':
-                    from lodestar.web import paper_hub
-                    with app.lock,app.workspace() as ws,ws.conn:
-                        return self.respond(paper_hub.update(ws,data))
-                if path == '/api/paper-library':
-                    return self.respond(app.paper_library(data))
-                item_id = data.get('item','main')
-                if not isinstance(item_id,str):
-                    raise ValueError('空间标识无效')
-                if path == '/api/interrupt':
-                    from lodestar.web.interruptions import accept
-                    return self.respond(accept(app,item_id,data.get('message'),data.get('key'),data.get('reference',''),data.get('run')),202)
-                if path == '/api/models':
-                    return self.respond(app.models(item_id))
-                if path == '/api/model-restore':
-                    app.restore_model(item_id, data.get('model'))
-                    return self.respond({'ok': True})
-                if path == '/api/model-default':
-                    return self.respond(app.select_model_default(item_id))
-                if path == '/api/reasoning':
-                    model = data.get('model', '')
-                    if not isinstance(model, str):
-                        raise ValueError('模型无效')
-                    cfg = configure(app.config, model=model)
-                    return self.respond(reasoning_choices(replace(cfg, llm_thinking=False, llm_thinking_mode='default')))
-                if path == '/api/item':
-                    app.update(item_id,data)
-                    return self.respond(app.state(item_id))
-                elif path == '/api/notes':
-                    app.note(item_id,data)
-                elif path == '/api/learning':
-                    app.learning(data)
-                elif path == '/api/cancel':
-                    return self.respond({'status':app.cancel(item_id,data.get('run'))})
-                elif path == '/api/retry':
-                    return self.respond({'id':app.retry(item_id,data.get('message_id'),data.get('key'))},202)
-                elif path == '/api/continue':
-                    return self.respond({'id':app.continue_answer(item_id,data.get('message_id'),data.get('key'))},202)
-                elif path == '/api/delete-message':
-                    return self.respond(app.delete_message(item_id,data.get('message_id')))
-                elif path == '/api/send':
-                    return self.respond({'id':app.submit(item_id,data.get('message'),data.get('key'),
-                                                           reference_text=data.get('reference',''))},202)
-                else:
-                    return self.respond({'error':'接口不存在'},404)
-                return self.respond({'ok':True})
-            except RepositoryError as error:
-                return self.respond({'error':str(error),'project_id':getattr(error,'project_id',None)},502)
-            except (Conflict, memory.MemoryBusy) as error:
-                return self.respond({'error':str(error)},409)
-            except LookupError as error:
-                return self.respond({'error':str(error)},404)
-            except (ValueError,TypeError):
-                return self.respond({'error':'请求参数无效，请检查输入与模型设置'},400)
-            except TimeoutError:
-                return self.respond({'error':'请求正文读取超时，请重新提交完整请求'},408)
-            except Exception:
-                return self.respond({'error':'本地服务暂时无法完成此操作'},500)
-
-        def do_GET(self):
-            self.dispatch()
-
-        def do_POST(self):
-            self.dispatch(True)
-
-    class LocalHTTPServer(ThreadingHTTPServer):
-        # Windows SO_REUSEADDR can bind over a live listener, unlike Unix.
-        allow_reuse_address = os.name != 'nt'
-
-        def server_bind(self):
-            if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
-                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            super().server_bind()
-
-    server = LocalHTTPServer(('127.0.0.1',port),Handler)
-    server.app = app
-    return server
-
-
 def serve(port=8123, open_browser=True, config=None, data_dir=None, background_service=False):
     cfg = config or load_config()
     root = Path(data_dir).resolve() if data_dir is not None else Path(__file__).resolve().parents[2] / 'workspace' / 'web'
-    cfg = replace(cfg,db_path=root/'web.db',workspace_dir=root,demo_replay=False)
+    cfg = replace(cfg,db_path=root/'web.db',workspace_dir=root)
     # Reserve the port before initialization can recover/migrate any run state.
     server = make_server(None,port)
     app = None

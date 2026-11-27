@@ -1,13 +1,16 @@
 import { escape as esc, safeUrl } from './markdown.mjs';
 import { scopes, noteRow, noteDetail, paperRow, paperDetail, projectRow, projectDetail, stamp } from './library-views.mjs';
-import { initializeNavigation, showFormError, clearFormError, revealDetail } from './navigation.mjs';
-import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationText} from './paper-study.mjs';
+import {mountDiagrams} from './diagrams.mjs';
+import {selectPaperTab,paperViewState,restorePaperView,openStudyEditor,paperTabKey} from './paper-detail.mjs';
+import { initializeNavigation, showFormError, clearFormError, revealDetail, hideDetail } from './navigation.mjs';
+import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML} from './paper-study.mjs';
 if(location.pathname==='/memory' && ['papers','learning'].includes(new URLSearchParams(location.search).get('tab')))history.replaceState(null,'','/papers'+location.search);
 initializeNavigation();
 const $ = s => document.querySelector(s);
 const token = $('meta[name="lodestar-token"]').content;
 const isProjects = location.pathname === '/projects';
 const isPaperPage = location.pathname === '/papers';
+if(isPaperPage)$('.library-scroll').classList.add('paper-library');
 const params = new URLSearchParams(location.search);
 let library, records = [], selected = null, detail = null, memoryHistory = null;
 let mode = isPaperPage && !['learning'].includes(params.get('tab')) ? 'papers' : !isProjects && ['papers','personal','project','task','learning'].includes(params.get('tab')) ? params.get('tab') : '', page = 1, total = 0, epoch = 0, timer, editing = null, learningEditing = null, paperEditing = null, pending = false;
@@ -51,9 +54,10 @@ async function refreshLibrary() {
   $('#return-chat').href = '/?item='+encodeURIComponent(contextItem);
   for (const [id,path] of [['nav-projects','/projects'],['nav-memory','/memory']]) $('#'+id).href=path+'?item='+encodeURIComponent(contextItem);
   const tasks = library.items.filter(t=>t.id!=='main' && t.status!=='archived');
-  $('#task-count').textContent = tasks.length;
+  $('#task-count').textContent = library.items.filter(t=>t.id!=='main').length;
   $('#task-list').innerHTML = tasks.map(t=>`<a class="nav-item" href="/?item=${encodeURIComponent(t.id)}"><svg><use href="#i-task" /></svg><span class="task-name">${esc(t.name)}</span></a>`).join('');
   $('#tasks-empty').hidden = !!tasks.length;
+  $('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
   const project = $('#project-filter').value || params.get('project') || '';
   $('#project-filter').innerHTML = '<option value="">所有项目</option>'+options(library.projects,Number(project));
 }
@@ -90,7 +94,7 @@ async function load() {
     renderRows();
   } catch(error) { if(version===epoch) { $('#list-summary').textContent='读取失败'; notice(error.message); } }
 }
-function clearDetail() { selected=null; detail=null; memoryHistory=null; $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
+function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);url.searchParams.delete('paper');history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
 async function openProject(id) {
   selected=Number(id); renderRows();
   const expected=selected;
@@ -112,7 +116,13 @@ async function openNote(id) {
     $('#entry-detail').innerHTML=noteDetail(detail,result); revealDetail();
   } catch(error) { if(selected===id) notice(error.message); }
 }
-async function openPaper(id) {
+function renderPaper(value,view){
+  $('#entry-detail').innerHTML=paperDetail(value);restorePaperView($('#entry-detail'),view);
+  mountDiagrams($('#entry-detail'));revealDetail();
+  if(view?.paperId===String(value.paper.id)&&Number.isFinite(view.scrollTop))$('.library-scroll').scrollTop=view.scrollTop;
+}
+function showingPaper(id){return mode==='papers'&&selected===id&&$('.library-scroll').classList.contains('detail-visible');}
+async function openPaper(id,view=paperViewState($('#entry-detail'))) {
   selected=Number(id); detail=records.find(p=>p.id===selected); renderRows();
   const expected=selected;
   try {
@@ -120,12 +130,13 @@ async function openPaper(id) {
     const result=await api('/api/papers?id='+selected+(project ? '&project='+encodeURIComponent(project) : ''));
     if(selected!==expected) return;
     detail=result;
-    $('#entry-detail').innerHTML=paperDetail(result,contextItem); revealDetail();
+    renderPaper(result,view);
+    if(isPaperPage){const url=new URL(location.href);url.searchParams.set('paper',String(selected));history.replaceState(null,'',url);}
   } catch(error) { if(selected===expected) notice(error.message); }
 }
 function openLearning(index) {
   detail=records[Number(index)]; selected=detail.technology+'|'+detail.method; renderRows();
-  $('#entry-detail').innerHTML=`<div class="detail-heading"><span class="eyebrow">知识与方法</span><h2>${esc(detail.technology)}</h2></div><p class="memory-body">${esc(detail.method || '未指定具体方法')}</p><p class="fineprint">${esc(evidenceLevels[detail.mastery] || '尚无掌握验证')} · ${Number(detail.event_count)} 条有效事件</p>${detail.evidence.map(e=>`<article class="detail-section"><p class="row-meta">${esc(eventNames[e.event] || '学习记录')} · ${stamp(e.created_at)}</p><p class="memory-body">${esc(observationText(e.evidence))}</p>${safeUrl(e.paper_url) ? `<a class="text-link" href="${esc(safeUrl(e.paper_url))}" target="_blank" rel="noopener noreferrer">关联论文 ↗</a>` : ''}<div class="library-actions detail-actions"><button class="secondary" data-correct="${e.id}">纠正</button><button class="subtle" data-revoke="${e.id}">撤销证据</button></div></article>`).join('')}`; revealDetail();
+  $('#entry-detail').innerHTML=`<div class="detail-heading"><span class="eyebrow">知识与方法</span><h2>${esc(detail.technology)}</h2></div><p class="memory-body">${esc(detail.method || '未指定具体方法')}</p><p class="fineprint">${esc(evidenceLevels[detail.mastery] || '尚无掌握验证')} · ${Number(detail.event_count)} 条有效事件</p>${detail.evidence.map(e=>`<article class="detail-section"><p class="row-meta">${esc(eventNames[e.event] || '学习记录')} · ${stamp(e.created_at)}</p>${observationHTML(e.evidence)}${safeUrl(e.paper_url) ? `<a class="text-link" href="${esc(safeUrl(e.paper_url))}" target="_blank" rel="noopener noreferrer">关联论文 ↗</a>` : ''}<div class="library-actions detail-actions"><button class="secondary" data-correct="${e.id}">纠正</button><button class="subtle" data-revoke="${e.id}">撤销证据</button></div></article>`).join('')}`; revealDetail();
 }
 function owners() {
   const scope=$('#entry-scope').value;
@@ -228,16 +239,31 @@ $('#paper-editor-form').onsubmit=e=>save($('#paper-editor-form'),e,async()=>{
     project_id:projectId,status:$('#paper-status').value,priority:$('#paper-priority').value,
     relevance:$('#paper-relevance').value,tags:$('#paper-tags').value,note:$('#paper-note').value,
     reading_depth:relation?.reading_depth || 'metadata'});
-  $('#paper-editor').close(); paperEditing=null; clearDetail(); await load(); await openPaper(result.paper.id); toast('论文资料已保存');
+  const view=paperViewState($('#entry-detail'));
+  $('#paper-editor').close(); paperEditing=null; clearDetail(); await load(); await openPaper(result.paper.id,view); toast('论文资料已保存');
 });
 $('#entry-detail').onclick=async event=>{
   const button=event.target.closest('button'); if(!button || pending) return;
+  if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
+  if(button.hasAttribute('data-open-study'))return openStudyEditor($('#entry-detail'));
+  if(button.dataset.discussionBefore){
+    const paper=selected,cursor=button.dataset.discussionBefore;button.disabled=true;
+    try{const packet=await api('/api/paper-discussions?paper='+paper+'&before='+cursor);if(selected!==paper||!button.isConnected)return;button.insertAdjacentHTML('beforebegin',discussionNotesHTML(packet));button.remove();mountDiagrams($('#paper-discussions'));}
+    catch(error){notice(error.message);button.disabled=false;}return;
+  }
   const action=button.dataset.action;
   const originalLabel=button.textContent;
   if(action==='edit-note') return editNote(detail);
   if(action==='edit-project') return editProject(detail);
   if(action==='edit-paper') return editPaper(detail);
   if(action==='use-paper') return location.assign('/?item='+encodeURIComponent(contextItem)+'&paper='+encodeURIComponent(detail.paper.id));
+  if(action==='study-later') {
+    const value=detail,id=selected;pending=true;button.disabled=true;button.textContent='正在保存…';
+    try {await api('/api/paper-study',{id,revision:value.paper.study.revision,status:'later',mastery:value.paper.study.mastery,note:value.paper.study.note});await load();if(showingPaper(id))await openPaper(id);toast('已加入待学');}
+    catch(error){notice(error.message);}
+    finally{pending=false;if(button.isConnected){button.disabled=false;button.textContent=originalLabel;}}
+    return;
+  }
   if(action==='project-files') return openFiles();
   if(action==='vault-notes') return openVault();
   if(button.dataset.correct) {
@@ -251,8 +277,8 @@ $('#entry-detail').onclick=async event=>{
       const id=detail.paper.id, project=$('#project-filter').value;
       button.textContent='正在查询…';
       const result=await api('/api/paper-library',{action:'refresh_impact',id,project_id:project ? Number(project) : null});
-      if(mode==='papers' && selected===id && $('#project-filter').value===project) {
-        detail=result; $('#entry-detail').innerHTML=paperDetail(result,contextItem); revealDetail();
+      if(showingPaper(id) && $('#project-filter').value===project) {
+        const view=paperViewState($('#entry-detail'));detail=result;renderPaper(result,view);
         toast('指标查询已结束；缺失和限流状态请查看各来源说明');
       }
       return;
@@ -281,6 +307,8 @@ $('#entry-detail').onclick=async event=>{
   } catch(error) { notice(error.message); }
   finally { pending=false; button.disabled=false; if(action==='refresh-impact') button.textContent=originalLabel; }
 };
+$('#entry-detail').addEventListener('keydown',event=>paperTabKey($('#entry-detail'),event));
+$('#entry-detail').addEventListener('toggle',event=>{if(event.target.matches('.paper-discussion[open]'))mountDiagrams(event.target);},true);
 $('#entry-list').onclick=event=>{
   const button=event.target.closest('button'); if(!button) return;
   if(button.dataset.project) openProject(button.dataset.project);
@@ -328,7 +356,7 @@ $('#entry-detail').addEventListener('submit',async e=>{
  const value=detail, id=selected,form=e.target,button=form.querySelector('button');
  const data={id,revision:value.paper.study.revision,status:$('#study-status').value,mastery:$('#study-mastery').value,note:$('#study-note').value};
  pending=true;const controls=[...form.querySelectorAll('input,select,textarea,button')];controls.forEach(e=>e.disabled=true);$('#study-feedback').textContent='正在保存…';
- try{await api('/api/paper-study',data);await load();await openPaper(id);toast('学习状态已保存');}
+ try{await api('/api/paper-study',data);await load();if(showingPaper(id)){const view=paperViewState($('#entry-detail'));view.drafts={};await openPaper(id,view);}toast('学习状态已保存');}
  catch(error){if(selected===id && $('#study-feedback'))$('#study-feedback').textContent=error.message;}
  finally{pending=false;controls.forEach(e=>e.disabled=false);}
 });
@@ -350,11 +378,9 @@ function configureMode() {
 }
 $('#page-name').textContent=$('#page-title').textContent=isProjects ? '项目' : '记忆与资料';
 document.title='Lodestar · '+(isProjects ? '项目' : '记忆与资料');
-$('#page-description').textContent=isProjects ? '把正在做的事情留在这里。连接仓库、维护目标，让研究与实际工作相连。' : '';
+$('#page-description').textContent=isProjects ? '' : '';
 $('#add-entry').textContent=isProjects ? '新建项目' : '添加记忆';
 $('#connect-local').hidden=!isProjects;$('#import-project').hidden=!isProjects; $('#library-tabs').hidden=isProjects; $('#project-filter').hidden=isProjects;
-$('#nav-'+(isProjects ? 'projects' : isPaperPage ? 'papers' : 'memory')).classList.add('active');
-$('#nav-'+(isProjects ? 'projects' : 'memory')).setAttribute('aria-current','page');
 if(isProjects) {
   $('#library-search').placeholder='搜索项目名称、目标或仓库…';
   $('#status-filter').innerHTML='<option value="">所有状态</option><option value="active">进行中</option><option value="idea">构想中</option><option value="paused">已暂停</option><option value="archived">已归档</option>';

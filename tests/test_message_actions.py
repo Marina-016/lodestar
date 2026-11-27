@@ -93,6 +93,53 @@ class MessageActionsTest(unittest.TestCase):
         self.assertEqual(len(rows),2)
         self.assertEqual(rows[-1]['content'],'```python\nvalue = 42\n```\n\n完成。')
 
+    def test_retired_reply_cannot_be_continued_through_web_or_direct_agent(self):
+        note = self.app.note('main', {'content': 'RETIRED_FACT', 'scope': 'personal'})
+        _, answer = self.seed(text='RETIRED_REPLY_TEXT')
+        self.app.note('main', {'id': note['id'], 'status': 'deleted'})
+        with self.assertRaisesRegex(Conflict, '上下文已失效'):
+            self.app.continue_answer('main', answer['id'], 'retired')
+        from lodestar.agent.continuation import continue_turn
+        with self.app.workspace() as ws:
+            cid = self.app.item(ws, 'main')['conversation_id']
+            with self.assertRaisesRegex(ValueError, 'retired'):
+                continue_turn(ConversationAgent(ws, ReplyLLM(ws.config)), cid, answer['id'], user_id=self.app.user())
+            self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM web_runs').fetchone()[0], 0)
+        self.assertEqual(ReplyLLM.calls, [])
+        self.assertEqual(self.app.state()['messages'][-1]['metadata']['partial_answer'], 'RETIRED_REPLY_TEXT')
+
+    def test_new_continuation_excludes_history_before_memory_retirement(self):
+        note = self.app.note('main', {'content': 'RETIRED_FACT', 'scope': 'personal'})
+        self.seed(text='RETIRED_REPLY_TEXT')
+        self.app.note('main', {'id': note['id'], 'status': 'disabled'})
+        user, answer = self.seed(text='CURRENT_REPLY_TEXT')
+        self.wait(self.app.continue_answer('main', answer['id'], 'new-context'))
+        sent = json.dumps(ReplyLLM.calls, ensure_ascii=False)
+        self.assertNotIn('RETIRED_', sent)
+        self.assertIn('CURRENT_REPLY_TEXT', sent)
+        self.assertIn(user['content'], sent)
+
+    def test_outer_continuation_failure_preserves_prefix_without_a_duplicate_reply(self):
+        _, answer = self.seed(text='KEEP_THIS_PREFIX')
+        with patch('lodestar.agent.continuity.packet', side_effect=RuntimeError('PRIVATE_INTERNAL_ERROR')):
+            result = self.wait(self.app.continue_answer('main', answer['id'], 'outer-error'))
+        rows = self.app.state()['messages']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]['id'], answer['id'])
+        self.assertEqual(rows[-1]['kind'], 'error')
+        self.assertEqual(rows[-1]['metadata']['partial_answer'], 'KEEP_THIS_PREFIX')
+        self.assertNotIn('PRIVATE_INTERNAL_ERROR', json.dumps(result))
+        self.assertEqual(ReplyLLM.calls, [])
+
+    def test_failure_after_continuation_commit_never_appends_stream_twice(self):
+        _, answer = self.seed(text='PREFIX')
+        with patch('lodestar.web.model_health.observe', side_effect=RuntimeError('PRIVATE_ERROR')):
+            self.wait(self.app.continue_answer('main', answer['id'], 'after-commit'))
+        rows = self.app.state()['messages']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]['metadata']['partial_answer'], 'PREFIX' + ReplyLLM.text)
+        self.assertEqual(rows[-1]['kind'], 'error')
+
     def test_cancelled_continuation_keeps_streamed_text(self):
         _,answer=self.seed()
         ReplyLLM.error='cancelled'

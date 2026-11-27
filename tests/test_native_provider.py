@@ -245,6 +245,27 @@ class NativeProviderTests(unittest.TestCase):
         self.assertEqual(converted[1]['role'], 'tool')
         self.assertEqual(json.loads(converted[0]['tool_calls'][0]['function']['arguments']), {'query': 'AI'})
 
+    def test_truncated_native_source_records_only_safe_failure_metadata(self):
+        client=self.client()
+        client._dashscope=SimpleNamespace(base_url='https://example.org',key='fixture',usage=[])
+        client.config.llm_thinking=True
+        client.last_dialogue_observation={'stale':'previous call'}
+        response=MagicMock();response.__enter__.return_value=response
+        response.iter_lines.return_value=iter([
+            'data: '+json.dumps({'choices':[{'delta':{'reasoning_content':'private internal text',
+                'tool_calls':[{'index':0,'id':'cut','function':{'name':'create_artifact','arguments':'{"content":"<svg'}}]},
+                'finish_reason':'length'}],'usage':{'completion_tokens':8192}})])
+        with patch('lodestar.providers.dialogue.requests.post',return_value=response):
+            with self.assertRaises(LLMError) as error:client.dialogue_step('system',[],[])
+        self.assertEqual(error.exception.code,'truncated')
+        observation=client.last_dialogue_observation
+        self.assertEqual(observation['finish_reason'],'length')
+        self.assertEqual(observation['wire_tool_calls'],1)
+        self.assertGreater(observation['tool_arguments_chars'],0)
+        self.assertFalse(observation['incomplete_calls_executed'])
+        self.assertNotIn('private internal text',json.dumps(observation))
+        self.assertNotIn('<svg',json.dumps(observation))
+
     def test_openai_stream_assembles_fragmented_native_arguments(self):
         client = self.client()
         client._dashscope = SimpleNamespace(base_url='https://dashscope.aliyuncs.com', key='fixture', usage=[])
@@ -339,6 +360,24 @@ class NativeProviderTests(unittest.TestCase):
             with self.assertRaises(LLMError) as error:
                 client.dialogue_step('system', [], [])
         self.assertEqual(error.exception.code, 'stream_interrupted')
+
+    def test_complete_tool_arguments_after_a_minute_are_not_discarded(self):
+        client = self.client()
+        client._dashscope = SimpleNamespace(base_url='https://dashscope.aliyuncs.com', key='fixture', usage=[])
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.iter_lines.return_value = iter([
+            'data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'artifact',
+                'function': {'name': 'create_artifact', 'arguments': json.dumps({'format': 'html', 'name': 'note', 'content': '<h1>Complete</h1>'})}}]},
+                'finish_reason': 'tool_calls'}]}), 'data: [DONE]'])
+        # A document response is complete at 65 seconds. Previously the host
+        # discarded it before it could become a real saved artifact.
+        with patch('lodestar.providers.dialogue.requests.post', return_value=response), \
+                patch('lodestar.providers.dialogue.time.monotonic', side_effect=[10, 10, 75, 75, 75]):
+            result = client.dialogue_step('system', [], [])
+        call = next(block for block in result['content'] if block['type'] == 'tool_use')
+        self.assertEqual(call['name'], 'create_artifact')
+        self.assertEqual(call['input']['content'], '<h1>Complete</h1>')
 
     def test_openai_heartbeat_stream_honors_conversation_timeout(self):
         client = self.client()

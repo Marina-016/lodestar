@@ -52,8 +52,7 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     root = Path(__file__).resolve().parents[1] / 'workspace' / 'interactive-test'
-    cfg = replace(cfg, db_path=root / 'chat.db', workspace_dir=root,
-                  demo_replay=False)
+    cfg = replace(cfg, db_path=root / 'chat.db', workspace_dir=root)
     ws = Workspace(cfg)
     try:
         agent = ConversationAgent(ws, LLMClient(cfg))

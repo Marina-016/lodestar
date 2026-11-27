@@ -89,6 +89,59 @@ class ValidationFailureTests(unittest.TestCase):
 class ProviderFailureTests(unittest.TestCase):
     setUp=test_dialogue.DialogueTests.setUp
     tearDown=test_dialogue.DialogueTests.tearDown
+    def test_two_provider_failures_keep_capabilities_distinct_and_reset_next_turn(self):
+        count=[0]
+        def step(system,messages,tools,on_text):
+            i=count[0];count[0]+=1
+            if i==0:return test_dialogue.calls({'action':'search_web','query':'formal verification'})
+            if i==1:
+                status=json.loads(messages[-1]['content'][0]['content'])['tool_status']
+                self.assertTrue(status['tool_was_available'])
+                self.assertFalse(status['other_tools_affected'])
+                self.assertNotIn('search_web',{t['name'] for t in tools})
+                self.assertIn('search_papers',{t['name'] for t in tools})
+                return test_dialogue.calls({'action':'search_papers','query':'formal verification survey'})
+            self.assertIn('"tool": "search_web"',system)
+            self.assertIn('"tool": "search_papers"',system)
+            return test_dialogue.answer('网页入口要求验证码，论文接口这次超时；工具仍存在。')
+        self.llm.dialogue_step.side_effect=step
+        with patch('lodestar.tools.registry.call_tool',side_effect=[
+            {'sources':[],'error':'verification required','failure_kind':'provider_unavailable','error_type':'human_verification'},
+            {'sources':[],'error':'arXiv timeout','failure_kind':'provider_unavailable','retry_after':10}]) as call:
+            result=gather(self.ws,self.llm,{'message':'什么是形式化验证？','papers':[]},max_calls=4)
+        self.assertEqual(call.call_count,2)
+        runtime=result['assistant_runtime']
+        self.assertEqual(runtime['temporarily_suppressed_tools'],['search_web'])
+        self.assertIn('search_papers',runtime['available_tools'])
+        self.assertIn('read_webpage',runtime['available_tools'])
+        self.assertIn('search_web',runtime['tools_offered_this_response'])
+        from lodestar.agent.evidence import answer_context
+        packet=answer_context(result)
+        self.assertTrue(packet['operations'][0]['tool_status']['tool_was_available'])
+        def fresh(system,messages,tools,on_text):
+            self.assertIn('search_web',{t['name'] for t in tools})
+            self.assertNotIn('verification required',system)
+            return test_dialogue.answer('继续解释概念。')
+        self.llm.dialogue_step.side_effect=fresh
+        next_result=gather(self.ws,self.llm,{**result,'message':'继续解释这个概念。'},max_calls=4)
+        self.assertEqual(next_result['assistant_runtime']['provider_failures'],[])
+        self.assertEqual(next_result['assistant_runtime']['temporarily_suppressed_tools'],[])
+
+    def test_web_failure_does_not_block_an_independent_paper_search(self):
+        self.llm.dialogue_step.side_effect=[
+            test_dialogue.calls({'action':'search_web','query':'formal verification'}),
+            test_dialogue.calls({'action':'search_papers','query':'formal verification survey'}),
+            test_dialogue.answer('网页入口受限，论文检索成功，已有可核对来源。')]
+        paper={'url':'https://arxiv.org/abs/1807.00048v3','title':'Formal Verification Survey','source_type':'paper','abstract':'Survey evidence.'}
+        with patch('lodestar.tools.registry.call_tool',side_effect=[
+            {'sources':[],'error':'captcha','failure_kind':'provider_unavailable'},
+            {'sources':[paper]}]) as call:
+            result=gather(self.ws,self.llm,{'message':'什么是形式化验证？','papers':[]},max_calls=4)
+        self.assertEqual(call.call_count,2)
+        self.assertEqual(result['grounding']['tool_dispatches'],2)
+        self.assertEqual(result['candidates'][0]['url'],paper['url'])
+        self.assertEqual(len(result['assistant_runtime']['provider_failures']),1)
+
     def test_unavailable_web_provider_is_not_retried_with_new_queries_in_same_turn(self):
         self.llm.dialogue_step.side_effect=[test_dialogue.calls({'action':'search_web','query':'first query'},{'action':'search_web','query':'different query'}),test_dialogue.answer('网页入口当前不可用，无法核实。')]
         with patch('lodestar.tools.registry.call_tool',return_value={'sources':[],'error':'captcha','failure_kind':'provider_unavailable'}) as call:

@@ -186,24 +186,31 @@ def answer_context(context):
                if s.get('readings') else s for s in sources]
     sources = [_paper_read_observation(source) for source in sources]
     operations = []
+    local_budget = 16000
     events = context['dialogue_events']
     reset_at = max((i for i, e in enumerate(events) if e.get('result', {}).get('context_reset')), default=0)
     for event in events[reset_at:]:
         result = event['result']
+        if event['action'] in ('read_artifact','read_file') and isinstance(result.get('content'),str):
+            text=result['content'];keep=min(local_budget,8000)
+            result={**result,'content':text[:keep],'context_truncated':len(text)>keep}
+            local_budget-=min(len(text),keep)
         operations.append({'action': event['action'], 'params': event['params'],
             'executed': event.get('executed', True),
             **{k: result[k] for k in ('error', 'query_results', 'effective_query', 'time_window',
-                'failure_kind', 'recovery', 'skipped_queries', 'read_depth', 'coverage',
+                'failure_kind', 'error_type', 'tool_status', 'attempts', 'automatic_retry_exhausted', 'recovery', 'skipped_queries', 'read_depth', 'coverage',
                 'query_matched', 'truncated', 'full_text_ok', 'note', 'repeat_of', 'previous_source_count') if k in result},
-            **({'result': result} if event['action'] in {'get_paper_impact', 'search_history', 'project_context', 'read_memory', 'manage_memory', 'record_learning', 'list_tasks', 'read_task', 'create_task','update_conversation'} else {})})
+            **({'result': result} if event['action'] in {'get_paper_impact', 'search_history', 'project_context', 'read_memory', 'manage_memory', 'record_learning', 'list_tasks', 'read_task', 'create_task','update_conversation','manage_schedule','workspace_info','read_artifact','create_artifact','review_artifact','read_file','write_file','edit_file','remove_file','run_local_command','command_status'} else {})})
     from lodestar.memory.learning import model_context
     learning_packet = model_context(context.get('learning', []))
     packet = {'current_time': context['current_time'], 'sources': sources,
+            'time_context':context.get('time_context', {}),
             'assistant_runtime': context.get('assistant_runtime', {}),
             'execution_policy': context.get('execution_policy', {}),
             'evidence_assessment': assess(sources), 'operations': operations,
             'conversation': context.get('history', []),
             'conversation_continuity':context.get('conversation_continuity', {}),
+            'user_agenda':context.get('user_agenda', {}),
             'learning': learning_packet['profiles'], 'learning_context': learning_packet['coverage'],
             'managed_memory': context.get('managed_memory', []),
             'conversation_note': 'Prior assistant replies are conversational context, not verified source evidence.'}
@@ -211,8 +218,10 @@ def answer_context(context):
     assistant_index = next((i for i in range(len(history)-1,-1,-1) if history[i].get('role') == 'assistant'), None)
     if assistant_index is not None:
         packet['conversation_cursor'] = {'last_assistant_index': assistant_index,
+            'last_assistant_created_at':history[assistant_index].get('created_at'),
             'last_assistant_ending': str(history[assistant_index].get('content', ''))[-700:],
-            'recent_exchange': [{'role': m.get('role'), 'content': str(m.get('content', ''))[-1600:]}
+            'recent_exchange': [{'role': m.get('role'), 'content': str(m.get('content', ''))[-1600:],
+                                 'created_at':m.get('created_at')}
                                 for m in history[-6:]],
             'note': 'Most recent assistant ending for resolving the current reply; not a new instruction or verified source.'}
     reference_text = context.get('reference_text')

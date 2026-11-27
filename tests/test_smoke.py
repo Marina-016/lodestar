@@ -220,88 +220,29 @@ class SmokeTestCase(unittest.TestCase):
             self.assertIn(s["priority"], {"high", "medium", "low"})
 
     def test_09_ui_server(self):
-        """Web UI：本地 server 起得来，health/首页/任务 API 响应。"""
-        import os
+        """当前本地工作空间的页面、运行状态和静态模块可以离线访问。"""
         import threading
-        from http.server import ThreadingHTTPServer
         import urllib.request
-        os.environ["NO_PROXY"] = "127.0.0.1,localhost"
-        os.environ["no_proxy"] = "127.0.0.1,localhost"
-        from lodestar import ui as ui_mod
-        cfg = Config(llm_mode="mock", search_mode="mock", db_path=Path(self.tmp) / "ui.db",
-                     workspace_dir=Path(self.tmp) / "ws_ui", cases_dir=self.cfg.cases_dir)
-        import lodestar.config as cfg_mod
-        cfg_mod.load_config = lambda: cfg  # 让 ui 模块用测试 config（避免写主库）
-        ui_mod.load_config = lambda: cfg
-        server = ThreadingHTTPServer(("127.0.0.1", 0), ui_mod.Handler)
-        port = server.server_address[1]
-        t = threading.Thread(target=server.serve_forever, daemon=True)
-        t.start()
+        from lodestar.web.server import WebApp, make_server
+        cfg=Config(llm_mode="mock",search_mode="mock",db_path=Path(self.tmp)/"current-ui.db",workspace_dir=Path(self.tmp)/"current-ui")
+        app=WebApp(cfg)
+        server=make_server(app,0)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        base=f"http://127.0.0.1:{server.server_port}"
         try:
-            h = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=10).read())
-            self.assertEqual(h["ok"], True)
-            html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10).read().decode("utf-8")
-            self.assertIn("AI 研究搭档", html)
-            self.assertIn("工作区", html)
-            self.assertIn("new EventSource", html)
-            self.assertNotIn(">Workspace<", html)
-            self.assertTrue(html.lstrip().startswith("<!doctype html"),
-                            "HTML 必须原样输出，不能被 JSON 转义")
-            self.assertIn(".view{display:none}", html)
-            self.assertNotIn("\\n\\n", html[:200])  # 防 JSON 化残留
-            self.assertNotIn("RESEARCH TASKS", html)
-            self.assertNotIn("task-launcher", html)
-            self.assertIn("next-actions", html)
-            self.assertIn("next-primary", html)
-            self.assertIn("document.querySelectorAll('.next-actions')", html)
-            self.assertNotIn("startSelectedDemoTask", html)
-            self.assertIn("task.metrics&&task.metrics.demo_replay)return", html)
-            self.assertIn("__lodestarDemo", html)
-            self.assertIn("body.chat-mode", html)
-            self.assertIn("duration=Math.min(14000", html)
-            self.assertIn("if(m.task_id)await decorateResearch", html)
-            self.assertIn("setTimeout(()=>scrollChat(true),80)", html)
-            self.assertIn("const target=Math.max", html)
-            self.assertIn("memoryConfirmed:false", html)
-            self.assertIn("if(pending.length&&!demoState?.memoryConfirmed)return", html)
-            self.assertIn("el.querySelector('.memory-card')?.remove()", html)
-            self.assertNotIn("????????????", html)
-            self.assertIn(".welcome .suggestions{display:none!important}", html)
-            self.assertIn(".composer-foot{margin-top:3px", html)
-            self.assertIn("function firstSentence", html)
-            self.assertIn("firstSentence(t.goal", html)
-            self.assertIn("font-weight:400", html)
-            self.assertIn("el.innerHTML=md(text.slice(0,i));scrollChat();", html)
-            self.assertIn("async function buildExperiment(id)", html)
-            self.assertIn("/api/experiment/build", html)
-            tasks = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tasks", timeout=10).read())
-            self.assertIsInstance(tasks, list)
-            catalog = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/demo/tasks", timeout=10).read())
-            self.assertEqual(len(catalog["tasks"]), 5)
-            self.assertEqual(catalog["tasks"][0]["id"], "demo-frontier-weekly")
-            self.assertIn("Memory", catalog["tasks"][1]["tags"])
-            stream_task_id = "stream-smoke"
-            ws = Workspace(cfg)
-            try:
-                repo.create_task(ws.conn, stream_task_id, "流式接口测试", {}, llm_mode="mock")
-                repo.finish_task(ws.conn, stream_task_id, "# 测试结果", "finished", metrics={})
-            finally:
-                ws.close()
-            stream = urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/api/task/{stream_task_id}/stream", timeout=10)
-            self.assertEqual(stream.headers.get_content_type(), "text/event-stream")
-            body_lines = []
-            for line in stream:
-                body_lines.append(line.decode("utf-8"))
-                if '"status": "finished"' in body_lines[-1]:
-                    break
-            body = "".join(body_lines)
-            stream.close()
-            self.assertIn("event: snapshot", body)
-            self.assertIn('"status": "finished"', body)
+            service=json.loads(urllib.request.urlopen(base+"/api/service",timeout=5).read())
+            self.assertIn("instance_id",service)
+            html=urllib.request.urlopen(base+"/",timeout=5).read().decode("utf-8")
+            self.assertTrue(html.lstrip().startswith("<!doctype html"))
+            self.assertIn('id="sidebar"',html)
+            self.assertIn('href="/engineering"',html)
+            state=json.loads(urllib.request.urlopen(base+"/api/state?item=main",timeout=5).read())
+            self.assertEqual(state["item"]["id"],"main")
+            self.assertEqual(state["messages"],[])
+            self.assertEqual(urllib.request.urlopen(base+"/app.mjs",timeout=5).status,200)
         finally:
-            server.shutdown()
-            server.server_close()
+            server.shutdown();worker.join(5);server.server_close();app.close()
 
     def test_10_projects_relevance_offline(self):
         """Projects：登记 active 项目后，mock 研究的 Brief 应含项目关联映射。"""

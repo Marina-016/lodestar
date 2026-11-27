@@ -159,9 +159,14 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
     if client._diandian is not None:
         from lodestar.providers.tool_markup import ToolMarkupGuard
         guard=ToolMarkupGuard()
-        system += ('\nTransport contract: invoke tools only via native tool_calls with JSON-object '
-                   'arguments matching the provided schema. Never print dots_function_call tags '
-                   'or JSON pseudo-calls in answer content. Text is not an executed tool call.')
+        if tools:
+            system += ('\nTransport contract: invoke tools only via native tool_calls with JSON-object '
+                       'arguments matching the provided schema. Never print dots_function_call tags '
+                       'or JSON pseudo-calls in answer content. Text is not an executed tool call. '
+                       'This wire-format rule does not change lolo\'s conversational voice toward the user.')
+        else:
+            system += ('\nNo tools are available in this request. Return ordinary prose, '
+                       'never function-call markup, pseudo-calls or requests for another tool.')
     payload = {'model': client.model, 'messages': [{'role': 'system', 'content': system}]
                + _openai_messages(messages), 'max_tokens': client.config.max_tokens,
                'temperature': client.config.temperature, **openai_options,
@@ -236,6 +241,16 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
                     call['arguments'] += part.get('function', {}).get('arguments', '')
                 reason = choice.get('finish_reason')
                 if reason == 'length':
+                    client.last_dialogue_observation = {
+                        'requested_model':client.model,'returned_model':returned_model,
+                        'thinking_requested':None if client.config.llm_thinking_mode=='default' else client.config.llm_thinking,
+                        'thinking_observed':bool(reasoning),'usage':usage,'finish_reason':'length',
+                        'wire_tool_calls':len(calls),'incomplete_calls_executed':False,
+                        'output_text_chars':sum(map(len,text)),
+                        'tool_arguments_chars':sum(len(c['arguments']) for c in calls.values()),
+                        'timing':{'headers_ms':headers_ms,'first_text_ms':first_text_ms,
+                                  'first_reasoning_ms':first_reasoning_ms,
+                                  'total_ms':round((time.monotonic()-request_start)*1000)}}
                     raise LLMError('Dialogue output truncated', code='truncated')
                 if reason in ('stop', 'tool_calls'):
                     finished = True
@@ -262,6 +277,7 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
         'requested_model': client.model, 'returned_model': returned_model,
         'thinking_requested': None if client.config.llm_thinking_mode == 'default' else client.config.llm_thinking,
         'thinking_observed': bool(reasoning), 'usage': usage,
+        'text_protocol_error': bool(guard and guard.invalid), 'wire_tool_calls': len(calls),
         'timing': {'headers_ms':headers_ms,'first_text_ms':first_text_ms,
                    'first_reasoning_ms':first_reasoning_ms,
                    'total_ms':round((time.monotonic()-request_start)*1000),

@@ -25,7 +25,12 @@ def schema_error(value,rule,path='arguments',depth=0):
             error=schema_error(part,rule.get('items',{}),path+'['+str(i)+']',depth+1)
             if error:return error
     elif isinstance(value,str):
-        if len(value)<rule.get('minLength',0) or len(value)>rule.get('maxLength',len(value)):return path+' outside allowed length'
+        if len(value)<rule.get('minLength',0) or len(value)>rule.get('maxLength',len(value)):
+            lower=rule.get('minLength',0)
+            upper=rule.get('maxLength')
+            allowed=f'{lower}..{upper}' if upper is not None else f'at least {lower}'
+            correction='Shorten' if len(value)>=lower else 'Expand'
+            return f'{path} outside allowed length: received {len(value)} characters; allowed {allowed} characters. {correction} the value before retrying.'
     elif type(value) in (int,float):
         if value<rule.get('minimum',value) or value>rule.get('maximum',value):return path+' outside allowed range'
     return None

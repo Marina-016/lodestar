@@ -1,113 +1,50 @@
-# Lodestar 当前架构与历史设计记录
+# 系统架构
 
-2026-10-15 更新。V0 实现基线为 `6a1d9a9`；本地增量包括重复检索反馈、约束交接、动作回执、流内错误兼容及隔离 HTTP 验收入口。产品定义见 [当前 PRD](agent-prd.md)，真实验收及未通过项见 [10-15 记录](v0-live-review-20261015.md)。
+核对日期：2026-11-23。本文描述当前实现；未实现的部分单独列出。
 
-## 当前 V0 架构
-
-| 层 | 实现 | 边界 |
-|---|---|---|
-| Web UI | web/static 的 HTML/CSS/ES modules | 主对话、任务、记忆；流式文字、模型与思考设置、来源记录 |
-| 本机 HTTP | web/server.WebApp / make_server | 127.0.0.1、Host/Origin/页面 token；不是公网账号认证 |
-| 工作空间与运行 | web_items / web_runs / web_events | 主空间稳定会话；不同任务分开消息、项目和设置；同任务互斥、幂等、配置快照 |
-| 对话 | ConversationAgent → dialogue.gather → providers/dialogue | 模型自主选择工具；共享尝试预算与预留回答，不使用关键词路由 |
-| 研究工具 | 论文/Web 检索、发现、阅读、发表核验、授权项目上下文 | 有界来源；未知发表状态不等于未发表；项目授权不因任务绑定扩大 |
-| 宿主任务/记忆工具 | web/tools.assistant_tools | 主对话可派发任务、按需读取结果；后台不写个人事实或用户学习证据 |
-| 事实与学习 | memory/assistant、web/memory、memory/learning | 同用户共享个人/学习身份；项目和任务范围过滤；修订、停用、遗忘与上下文失效 |
-| 独立研究后端 | watch / candidate / project_plan / paired experiments | 显式研究、草案、调查与实验；聊天不自动批准或执行代码 |
-
-消息与来源按任务保存，个人事实可跨任务使用，同项目事实只在绑定项目中使用。任务不是匿名身份；主对话可显式调用 read_task，不能把所有聊天默认装进每轮请求。
-
-纠正、停用和遗忘推进受影响的历史边界并清空旧证据；可见聊天保留。模型不自动重放旧段落，但这会损失部分连续上下文。遗忘不能撤回已经发给服务商的数据，也不承诺清理聊天和备份。
-
-运行由当前进程线程执行。取消在回调/工具边界检查，阻塞请求可能需等待超时；重启将未完成记录标为 interrupted，不自动重跑。永久后台调度、通知、历史语义召回、跨用户公网隔离仍未实现。
-
-## 本轮可靠性增量
-
-- 成功的完全相同检索/读取在单轮内只执行一次；重复请求得到此前事件索引和“无新证据”的错误反馈，仍消耗尝试预算以保证有界。
-- 不缓存失败/部分失败的检索或全文降级；发表重查和动态任务/记忆工具不去重。记忆失效同时清掉单轮缓存。
-- tool_dispatches 是宿主工具分发次数，不是 HTTP 请求数。批量查询按独立查询计预算；发表自动补查等请求不等于一个网络请求。
-- SDK 没拿到最终消息时明确返回 stream_interrupted；不将断言伪装成正常回答，不自动换模型、关闭思考或重放请求。
-- scripts.eval_workspace 使用全新数据库与本机 HTTP，所有子任务共用模型请求尝试上限；原始报告留在被忽略的 workspace/acceptance。功能检查不裁定论文事实或动作叙述的语义正确性。
-- web_runs.policy 保存子运行的外部检索策略、逐字约束及来源消息/父运行 ID。gather 隐藏并拒绝被禁止的外部研究工具，不依赖模型自觉，也不使用自然语言关键词路由；适用约束的选择仍由模型负责。
-- web_events 的 action 记录宿主动作回执，并进入回答元数据及 UI；与模型自由回答分开。回执不复制记忆正文，区分提交和完成，保留部分创建失败及后续错误前的成功动作。
-- providers/dialogue 通过 SDK 公开的 response.stream 检查有界 SSE 数据型错误。data.type=error 现在明确分类 upstream_stream_error；成功字节与先前文本保留，不自动重试。验收仅记录状态码、内容类型、字节与已知事件数量，不存原始流。
-
-## 历史 CLI 设计记录（2026-10-10）
-
-以下保留当时的设计背景，不作为当前 Web/任务/记忆交付状态；旧“尚未实现”的判断已由上面的当前架构和 V0 PRD 取代。
-
-2026-10-10：普通对话为连续原生工具循环，提供文字流式、模型/档位/思考设置；不再经过独立 JSON 动作规划或 explanation.py 回答阶段。实现与质量限制见 [对话 harness](dialogue-harness.md)。研究和显式方案路径继续沿用原流程。
-
-新产品定义见 [PRD](agent-prd.md)：默认单入口、用户显式分离任务、可管理记忆。它们是下一阶段规划，下面“当前架构”不表示这些能力已实现。
-
-当前只实现本地 CLI/服务层，界面未改。普通对话由模型选择只读动作，宿主执行并保存证据；显式研究、方案和反馈继续使用结构化流程。
+## 主运行链
 
 ```mermaid
-flowchart TD
-  Q[用户消息] --> R[模型结合历史决策]
-  R --> F[搜索 / 阅读 / 项目检索]
-  F --> R
-  R --> H[自然回答与证据持久化]
-  API[显式结构化接口] --> D[research: 新论文报告]
-  API --> P[plan: 项目实验草案]
-  API --> M[feedback: 明确学习观察]
-  D --> S[最近 arXiv + HF 平台热门]
-  S --> E[去重 排序 有界正文或摘要]
-  E --> A[证据评估 跨来源讲解]
-  A --> H[持久化会话证据和研究 Trace]
-  F --> H
-  F --> X
-  H --> P
-  M --> L[独立学习事件库]
-  A --> X[原文与已送达讲解双重校验]
-  X --> L
-  P --> V[引用与结构校验 最多一次修复]
-  V --> T[草案 + 对照协议 + 缺口]
+flowchart LR
+  UI[浏览器] --> WEB[本机服务]
+  WEB --> RUN[会话运行]
+  RUN --> LOOP[模型循环]
+  LOOP <--> MODEL[模型服务]
+  LOOP <--> TOOLS[工具]
+  TOOLS --> DB[(持久数据)]
+  RUN --> EVENTS[回答与回执]
+  EVENTS --> UI
 ```
 
-| 阶段 | 实际调用 | 边界与产物 |
-|---|---|---|
-| 普通对话 | agent/dialogue.py 模型决策循环 | 默认 auto；不经过关键词路由。显式 intent 保留结构化接口 |
-| 研究规划 | planner/queries 的 LLM 内容调用 | 查询、研究问题与工具政策保存 Trace |
-| 新发布发现 | discover_papers recent → arXiv API | UTC 滚动窗口 1–30 天，默认 7 天；有查询和返回条数限制 |
-| 热门发现 | discover_papers trending → HF daily_papers API | 仅 HF 平台关注信号；旧论文也可热门，不代表全网最热 |
-| 阅读 | read_paper；非论文分支 read_webpage | PDF 有界正文片段、覆盖标签、字符跨度；失败不伪装成功，摘要降级明确标记；合格来源存在时优先兼顾新发布和热门各一篇 |
-| 讲解 | assess/synthesis/novelty | 引用来源，区分已读范围；研究知识笔记更新可待确认，不代表用户掌握 |
-| 普通对话/追问 | ConversationAgent + dialogue.gather + providers/dialogue | 原生工具消息往返，模型决定搜索/读取/核验；共享默认 8 次操作与预留回答；复用持久化会话证据 |
-| 流式与设置 | scripts/chat + chat_settings + providers/reasoning | 进程内切换同服务模型/档位/思考，保留会话；不改 .env，不静默降级，未接入旧 Web UI |
-| 个人学习记忆 | read_learning_profile / record_learning_evidence；内部 learning 仓储 | technology + method + paper URL + 证据。解释/讨论/自评不升掌握，示范类证据由调用方核验 |
-| 项目证据 | project CLI 登记/index + repo 搜索 | 本地有界代码/文档索引；本轮远端验收只获准三个文件片段 |
-| 方案 | technical_plan LLM + plan_contract | 问题/论文方法/候选改动/对照协议/风险/缺口。校验原文与已提供路径，最多一次修复，始终 draft |
-| 演示 | agent-demo | 新目录、独立数据库，或明确回放历史录制；不调用模型、不联网、不改真实用户库 |
+## 职责与修改位置
 
-两种记忆分开维护：研究知识库存论文与研究笔记；学习事件库存用户与技术/方法的关系和表现。后者由完整有效事件历史计算掌握、论文接触数量，展示近期证据有界，但不会因为近期讨论很多而丢掉旧的掌握依据。撤销证据后重新计算；概念定义、组成和适用场景不作为个人学习事实写入。
+| 层 | 负责 | 不应混入 |
+| --- | --- | --- |
+| `web/server.py` | 应用状态、配置、任务访问和服务启停 | 页面模板拼接和领域全部规则 |
+| `web/http_server.py` | 请求解析、本机与令牌校验、响应及错误映射 | 模型决策和记忆推理 |
+| `web/http_routes.py` | 页面与静态资源白名单、API 适配 | 独立的第二套任务状态 |
+| `web/chat_runs.py` | 运行、续写、上下文快照、事件落库 | 前端展示状态 |
+| `agent/conversation.py` | 会话上下文、普通回合与回答接续 | HTTP 生命周期 |
+| `agent/dialogue.py` | 模型工具循环、证据、预算和最终回答 | 系统任务调度 |
+| `web/tools.py`、`local_tools.py` | 工具参数、范围和真实执行回执 | 从自然语言猜造执行结果 |
+| `web/static/app.mjs` | 当前会话唯一状态、发送与流式生命周期 | 复制多份会话状态 |
+| `model-settings.mjs`、`context-panel.mjs`、`message-view.mjs` | 设置、依据查看、纯消息渲染 | 在渲染函数中发起执行 |
 
-模型配置只在本地，密钥不进源码和报告。10-08 的免费验收条件仅是历史记录；10-10 已支持并验证同服务模型切换和显式思考通路，不代表质量提升或免费。代码 model_calls_disabled 默认 false，.env.example 显式 true，实际看加载配置；开关不检测免费额度，换账号/模型仍需核对费用授权，不自动付费回退。
+## 数据与并发
 
-本期的方案交付是可追踪、可审阅的实验草案；不自动实施代码或证明收益。项目订阅及到期检索、候选评估到方案、独立输出评分 A/B 已实现；真实论文方法的受限诊断已运行，代表性项目收益验证、自动掌握评估、技术别名/语义召回和 UI 仍待完成。当前用户范围隔离用于本地数据管理，不是联网服务认证。
+Web 默认使用 `workspace/web/web.db`；CLI 的研究数据库由自身配置管理，两者不能当作同一个历史库。Web 每个任务保存独立会话、运行和设置；身份、个人记忆及同项目资料按范围共享。连接和事务沿既有 Workspace 生命周期管理，HTTP 写操作在应用锁内串行化相关状态。
 
-综合失败时返回 error 并保存 read_evidence.json，后续会话可复用证据恢复。讲解中的明显全域推断会标记待核对；这是窄范围文字检查，不是自动事实审查。用户明确的技术主题会优先组织论文方法关系，避免以论文系统名替代技术。
+静态资源随包分发，Mermaid 与公式渲染使用本地构建产物。页面导航由服务端统一输出，避免各页自行维护不同导航结构。
 
-2026-10-08 增加独立 watch 订阅与轮询器：公开查询、到期执行、按项目保存去重候选和命中片段，零模型调用。它是词法候选发现，不是语义适用性结论，未启用永久服务；见 [主动论文发现](proactive-paper-discovery.md)。
+## 另一条仍在使用的路径
 
+`agent/loop.py` 是 CLI 显式结构化研究入口，研究简报、实验和部分 MCP 工具仍依赖它；不能因名称或年代删除，也不能把其固定流程当作普通聊天架构。旧橙色回放界面、专用 Codex 对话适配与对应 Vercel 入口已退休；`build` 中实际实验执行器仍保留。
 
-2026-10-08：候选方案绑定 assessment/read 与项目证据快照，变更后要求重评。实验显式执行并保存两组实现和实际输出，草案与实验结果分开。当前完整范围与验收缺口见 [Agent PRD](agent-prd.md)，实验协议见 [成对实验](paired-experiments.md)。
+## 对应实现与验证
 
+| 项目 | 入口 |
+| --- | --- |
+| 实现 | `lodestar/web/server.py`、`lodestar/web/http_server.py`、`lodestar/web/http_routes.py`、`lodestar/web/chat_runs.py`、`lodestar/agent/conversation.py`、`lodestar/agent/dialogue.py`、`lodestar/providers/dialogue.py`、`lodestar/web/static/app.mjs` |
+| 回归 | `tests/test_web_dispatch.py`、`tests/test_conversation.py`、`tests/test_dialogue.py`、`tests/test_runtime_initialization.py` |
 
-方案后的动作现在明确分支：propose_change 产生待审阅的实现草案与显式成对实验入口；investigate 产生调查问题，可登记已复核的诊断记录；no_change 保留有据理由，停止改动路径。调查记录位于 paper_candidate_investigations，带同项目/论文/评估/阅读/方案关联，研究结果不触发个人掌握或自动采用。
-
-
-历史实现（2026-10-08，已替换）：conversation_grounded 曾将讲解按原文引文、推测和缺口分栏。不再把这套展示门禁当作当前普通回答的逐句事实核验。现为自然 Markdown 回答；独立学习接触仍要求来源与已送达讲解双重引用，显式方案仍有契约。绿色测试或文字范围标注不证明回答事实性。
-
-2026-10-09 检索层改为共享 arXiv 客户端；模型可用 discover_papers 和明确 days 日期条件。
-候选元数据与已读正文隔离并支持跨轮追问，详见 [论文检索可靠性](retrieval-reliability.md)。
-
-### 历史单入口演进草案（2026-10-10）
-
-保留 ConversationAgent / 原生工具循环；增加主空间/工作项、单次运行快照和范围过滤的记忆/历史仓储，Web UI 消费同一服务的事件流，不接回旧演示研究路径。
-
-现有 conversations/messages 是持久化消息容器；agent_sessions 绑定 user/project/evidence；research_tasks 是一次研究执行。新 work_item 是长期任务，两者不能仅改名等同。当前用户学习事件可跨会话词法召回，但尚无 task 范围；旧 concepts/projects 等数据也需补归属，不能假定已有完整隔离。
-
-先按 owner、task/project 和外发许可过滤，再检索/组装近期消息、有效记忆、证据和可追溯摘要。独立任务只从本范围读取；全局记忆须已授权；分离只带用户选定快照。停用/纠正/删除同时使相关摘要和索引失效，不能只修改 UI 列表。
-
-运行固定任务、输入、配置和版本快照，首版同任务串行/幂等，不同任务独立排队。新前端切换任务或模型不能改在途运行归属。不新增强制路由/反思 Agent，也不以向量库作为首版依赖。详细数据建议、迁移、恢复、费用与验收见 PRD 第 4–9 节。
+继续阅读：[对话 Harness](dialogue-harness.md)、[开发约定](development.md)。

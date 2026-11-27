@@ -31,8 +31,7 @@ class Config:
     judge_max_tokens: int = 1200
     temperature: float = 0.2
     llm_timeout_s: int = 120
-    conversation_timeout_s: int = 60  # UI must return or degrade promptly; Codex-only path
-    demo_replay: bool = False  # curated replay; the UI always labels it as a replay, never live output
+    conversation_timeout_s: int = 360  # Hard per-request budget, including thinking/tool arguments; cancellation stays immediate
     llm_thinking: bool = False   # Explicit provider request; unsupported models must fail visibly.
     llm_thinking_mode: str = "enabled"  # enabled (budget) | effort (compatible backends) | adaptive
     llm_thinking_budget: int = 4096
@@ -40,12 +39,11 @@ class Config:
     model_profiles: dict[str, str] = field(default_factory=dict)  # optional fast/balanced/deep model IDs
     dialogue_profile: str = "custom"
     dialogue_max_operations: int = 8  # Shared search/read/verification budget; not a prescribed workflow
-    conversation_harness: str = "loop"  # loop | codex（codex 需显式开启）
-    # --- Agent Loop 预算（PRD §17，Eval 后续调）---
+    # --- 显式 CLI 研究流程预算 ---
     max_agent_steps: int = 15
     max_search_queries: int = 8
     max_deep_read_sources: int = 5
-    max_replans: int = 2              # assess 证据不足时最多补搜几轮（v0.1.10：1→2）
+    max_replans: int = 2              # assess 证据不足时最多补搜几轮
     rerank_top_n: int = 8           # Rerank 输出 Top N；真正深度读取取前 max_deep_read_sources
     rerank_min_score: int = 5       # 噪声过滤：分数低于此的来源不进 Brief Key Sources（1-10）
     web_results_per_query: int = 6
@@ -106,8 +104,7 @@ def load_config() -> Config:
         c.judge_model = "qwen-flash"
     c.model = os.getenv("LODESTAR_MODEL", c.model)
     if os.getenv("LODESTAR_CONVERSATION_TIMEOUT"):
-        c.conversation_timeout_s = max(15, min(int(os.environ["LODESTAR_CONVERSATION_TIMEOUT"]), 120))
-    c.demo_replay = os.getenv("LODESTAR_DEMO_REPLAY", str(c.demo_replay)).lower() in {"1", "true", "yes", "on"}
+        c.conversation_timeout_s = max(15, min(int(os.environ["LODESTAR_CONVERSATION_TIMEOUT"]), 600))
     c.judge_model = os.getenv("LODESTAR_JUDGE_MODEL", c.judge_model)
     c.llm_thinking = os.getenv("LODESTAR_LLM_THINKING", str(c.llm_thinking)).lower() in {"1", "true", "yes", "on"}
     c.llm_thinking_mode = os.getenv("LODESTAR_LLM_THINKING_MODE", c.llm_thinking_mode).lower()
@@ -121,7 +118,6 @@ def load_config() -> Config:
                         if os.getenv(f"LODESTAR_MODEL_{name.upper()}", "").strip()}
     if os.getenv("LODESTAR_DIALOGUE_MAX_OPERATIONS"):
         c.dialogue_max_operations = max(1, min(int(os.environ["LODESTAR_DIALOGUE_MAX_OPERATIONS"]), 20))
-    c.conversation_harness = os.getenv("LODESTAR_CONVERSATION_HARNESS", c.conversation_harness).lower()
     c.brief_language = os.getenv("LODESTAR_BRIEF_LANGUAGE", c.brief_language)
     c.web_search_backend = os.getenv("LODESTAR_WEB_SEARCH_BACKEND", c.web_search_backend)
     c.enrich_venues = os.getenv("LODESTAR_ENRICH_VENUES", str(c.enrich_venues)).lower() in {"1", "true", "yes", "on"}

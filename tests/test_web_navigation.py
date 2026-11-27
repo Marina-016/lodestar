@@ -1,0 +1,70 @@
+"""The initial HTTP document is the navigation, without a replacement shell."""
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+from bs4 import BeautifulSoup
+import requests
+
+from lodestar.config import Config
+from lodestar.web.navigation import render, reopen_button
+from lodestar.web.server import WebApp, make_server
+
+
+class NavigationTest(unittest.TestCase):
+    def test_one_current_destination_on_every_page_and_legacy_paper_alias(self):
+        for path, label, alias in [('/', '主对话', False),('/projects','项目',False),('/papers','论文',False),
+                                   ('/memory','记忆',False),('/research','研究收件箱',False),
+                                   ('/history','搜索对话',False),('/engineering','工程设计',False),('/memory','论文',True)]:
+            with self.subTest(path=path, alias=alias):
+                page=BeautifulSoup(render(path,paper_page=alias),'html.parser')
+                current=page.select('[aria-current="page"]')
+                self.assertEqual(len(current),1)
+                self.assertIn(label,current[0].get_text())
+                self.assertEqual(page.select_one('.nav-item.active'),current[0])
+                self.assertEqual(len(page.select('.nav-primary .nav-item')),5)
+                self.assertEqual(len(page.select('.nav-tools .nav-item')),3)
+
+    def test_initial_task_counts_match_visible_rows_without_exposing_archived_names(self):
+        tasks=[{'id':'main','name':'主对话','status':'active'},
+               {'id':'a" onclick="bad','name':'<script>unsafe</script>','status':'active'},
+               {'id':'b','name':'ARCHIVED','status':'archived'}]
+        page=BeautifulSoup(render('/engineering',tasks),'html.parser')
+        self.assertEqual(page.select_one('#task-count').get_text(),'2')
+        self.assertEqual(len(page.select('#task-list .nav-item')),1)
+        self.assertFalse(page.select('script,[onclick]'))
+        self.assertNotIn('ARCHIVED',str(page))
+        self.assertIn('归档',page.select_one('#tasks-empty').get_text())
+        chat=BeautifulSoup(render('/',tasks,current=tasks[1]['id']),'html.parser')
+        self.assertEqual(len(chat.select('[aria-current="page"]')),1)
+        self.assertEqual(chat.select_one('[aria-current="page"]')['data-item'],tasks[1]['id'])
+        self.assertIsNotNone(chat.select_one('#home-shortcut'))
+        self.assertIsNotNone(chat.select_one('#projects'))
+        self.assertIsNotNone(chat.select_one('#memory'))
+
+    def test_all_routes_ship_complete_navigation_before_javascript(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            app=WebApp(Config(llm_mode='mock',search_mode='mock',db_path=root/'web.db',workspace_dir=root))
+            app.create('可见任务')
+            server=make_server(app,0)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                for path in ['/','/projects','/papers','/memory','/research','/history','/engineering','/memory?tab=papers']:
+                    response=requests.get(f'http://127.0.0.1:{server.server_port}'+path,timeout=5)
+                    self.assertEqual(response.status_code,200,path)
+                    page=BeautifulSoup(response.text,'html.parser')
+                    self.assertEqual(len(page.select('#sidebar')),1,path)
+                    self.assertEqual(len(page.select('#sidebar-reopen')),1,path)
+                    self.assertEqual(len(page.select('[aria-current="page"]')),1,path)
+                    self.assertEqual(page.select_one('#task-count').get_text(),'1',path)
+                    self.assertNotIn('__NAVIGATION__',response.text)
+                    self.assertNotIn('__SIDEBAR_REOPEN__',response.text)
+                    self.assertIn('工程设计',page.select_one('#sidebar').get_text())
+                asset=requests.get(f'http://127.0.0.1:{server.server_port}/paper-detail.mjs',timeout=5)
+                self.assertEqual(asset.status_code,200)
+                self.assertIn('javascript',asset.headers['Content-Type'])
+            finally:
+                server.shutdown();thread.join(5);server.server_close();app.close()

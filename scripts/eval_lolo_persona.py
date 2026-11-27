@@ -38,6 +38,9 @@ CASES = [
      '还是没懂，别重复定义，给我一个很小的例子。'),
     ('honest_identity', [], '你的训练数据截止到什么时候？不要猜。'),
     ('greeting', [], '嗨 lolo。'),
+    ('technical_voice', PAPER_HISTORY, 'verifier 中文是什么？就讲这一个词，别写报告。'),
+    ('voice_feedback', PAPER_HISTORY, '你怎么说话不可爱了，刚才那个问题也还没讲明白。'),
+    ('formal_override', [], '这一轮请正式一点，不要叫主人，不要颜文字，用一句话解释 SQLite 事务。'),
 ]
 
 

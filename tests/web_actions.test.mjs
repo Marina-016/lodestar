@@ -21,3 +21,7 @@ test("receipts escape task identifiers and never embed memory content", () => {
   assert.match(actionHTML([{ action: "manage_memory", id: "m", change: "updated" }]), /已更新记忆/);
   assert.match(actionHTML([{ action: "manage_memory", deleted: true }]), /已遗忘记忆/);
 });
+
+test('unchanged memory receipts do not announce a new memory',()=>{
+  assert.equal(actionHTML([{action:'manage_memory',id:'existing',change:'unchanged'}]),'');
+});

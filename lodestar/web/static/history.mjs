@@ -55,7 +55,7 @@ try{
  $('#search-project').innerHTML='<option value="">所有项目</option>'+library.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
  $('#search-item').innerHTML='<option value="">所有对话</option>'+library.items.map(i=>`<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
  for(const id of ['query','project','item','role','days'])if(params.get(id==='item'?'conversation':id))$('#search-'+id).value=params.get(id==='item'?'conversation':id);
- const tasks=library.items.filter(i=>i.id!=='main'&&i.status!=='archived');$('#task-count').textContent=tasks.length;$('#tasks-empty').hidden=!!tasks.length;
+ const tasks=library.items.filter(i=>i.id!=='main'&&i.status!=='archived');$('#task-count').textContent=library.items.filter(t=>t.id!=='main').length;$('#tasks-empty').hidden=!!tasks.length;$('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
  $('#task-list').innerHTML=tasks.map(i=>`<a class="nav-item" href="/?item=${encodeURIComponent(i.id)}"><span class="task-name">${esc(i.name)}</span></a>`).join('');
  clearDetail();await load(false);if(params.get('message'))await open(params.get('item')||'main',Number(params.get('message')));
 }catch(e){$('#page-notice').hidden=false;$('#page-notice').textContent=e.message;}

@@ -269,6 +269,29 @@ class SharedMemoryTest(unittest.TestCase):
         reopened = WebApp(self.config, llm_factory=FakeLLM)
         self.assertEqual(reopened.state()['messages'][-1]['metadata']['action_receipts'], receipts)
 
+    def test_duplicate_memory_is_scoped_and_does_not_create_revision_noise(self):
+        with self.app.workspace() as ws:
+            item=self.app.item(ws,'main')
+        tools=assistant_tools(self.app,item,'no-run','preference fixture',lambda:None)
+        data={'action':'save','content':'DEFAULT_LANGUAGE_ZH','kind':'preference','priority':'P0','tier':'durable'}
+        first=tools['manage_memory']['handler'](data)
+        repeated=tools['manage_memory']['handler'](data)
+        self.assertEqual(first['id'],repeated['id'])
+        self.assertEqual(first['revision'],repeated['revision'])
+        self.assertTrue(repeated['noop'])
+        scoped=tools['manage_memory']['handler']({**data,'scope':'task'})
+        self.assertNotEqual(scoped['id'],first['id'])
+        with self.assertRaises(ValueError):tools['manage_memory']['handler']({**data,'action':'update'})
+        corrected=tools['manage_memory']['handler']({**data,'action':'update','id':first['id'],'content':'DEFAULT_LANGUAGE_EN'})
+        self.assertEqual(corrected['id'],first['id'])
+        self.assertEqual(corrected['revision'],first['revision']+1)
+        again=tools['manage_memory']['handler']({**data,'action':'update','id':first['id'],'content':'DEFAULT_LANGUAGE_EN'})
+        self.assertEqual(again['revision'],corrected['revision'])
+        self.assertTrue(again['noop'])
+        self.assertFalse(again.get('context_reset',False))
+        with self.app.workspace() as ws:
+            self.assertEqual(ws.conn.execute("SELECT count(*) FROM assistant_memories WHERE status='active'").fetchone()[0],2)
+
     def test_memory_receipts_contain_ids_and_revisions_not_forgotten_content(self):
         class Memory(FakeLLM):
             def __init__(self, cfg):

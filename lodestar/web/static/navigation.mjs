@@ -1,16 +1,9 @@
-// Shared navigation and desktop layout preference across all workspace pages.
-const paths = {
-  home: 'M3 10 12 3l9 7v10h-6v-7H9v7H3Z',
-  project: 'M3 6h7l2 3h9v12H3Z',
-  memory: 'M12 5C9 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-6-1-9 1Zm0 0v15',
-  inbox: 'M4 4h16l2 12v4H2v-4L4 4Zm-2 12h6l2 3h4l2-3h6',
-  search: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
-  plus: 'M12 5v14M5 12h14',
-  panel: 'M3 4h18v16H3ZM9 4v16M6 9l-2 3 2 3',
-  right: 'm9 6 6 6-6 6',
-};
-const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+import './appearance.js';
+import {initializeRetrievalStatus} from './retrieval-status.mjs';
+const {APPEARANCE_KEY,normalizeAppearance,contrastRatio,appearanceTokens,readAppearance,applyAppearance}=globalThis.LodestarAppearance;
+export {normalizeAppearance,contrastRatio,appearanceTokens};
 
+// Shared navigation is rendered by the HTTP adapter before first paint.
 export function initializeNavigation() {
   applyAppearance(readAppearance());
   for(const dialog of document.querySelectorAll('dialog')) {
@@ -18,34 +11,12 @@ export function initializeNavigation() {
   }
   const sidebar = document.querySelector('#sidebar');
   if (!sidebar) return;
-  const page = location.pathname;
-  const chat = page === '/';
-  const brand = sidebar.querySelector('.brand').outerHTML;
-  const account = sidebar.querySelector('.sidebar-bottom').outerHTML;
-  const entry = (path, id, label, name, hint) => `<a class="nav-item${page === path ? ' active' : ''}" ${id ? `id="${id}"` : ''} href="${path}" title="${hint}"${page === path ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span></a>`;
-  sidebar.innerHTML = `<div class="sidebar-heading">${brand}<button type="button" class="icon-button sidebar-collapse" id="sidebar-toggle" title="收起导航栏" aria-label="收起导航栏" aria-controls="sidebar" aria-expanded="true">${icon('panel')}</button></div>
-    <nav aria-label="工作空间"><div class="nav-group" aria-label="常用入口">
-      ${chat ? `<button class="nav-item active" id="home" aria-current="page">${icon('home')}<span>主对话</span><kbd class="shortcut" id="home-shortcut">Ctrl 1</kbd></button>` : entry('/?item=main', '', '主对话', 'home', '回到主对话')}
-      ${entry('/projects', chat ? 'projects' : 'nav-projects', '项目', 'project', '管理项目、工作区与关联研究')}
-      ${entry('/papers', 'nav-papers', '论文', 'memory', '阅读进度、关键词和掌握情况')}
-      ${entry('/memory', chat ? 'memory' : 'nav-memory', '记忆', 'memory', '管理个人偏好、项目事实和任务备注')}
-    </div><div class="nav-group"><div class="nav-group-label">研究工具</div>
-      ${entry('/research', '', '研究收件箱', 'inbox', '查看项目里的候选论文和研究结果')}
-      ${entry('/history', '', '搜索对话', 'search', '查找以前的聊天消息和来源')}
-    </div><div class="nav-group nav-task-group"><div class="nav-section"><span>任务 <span id="task-count" class="section-count">0</span></span>
-      ${chat ? '<button type="button" class="nav-all" id="task-center">查看全部</button>' : '<a class="nav-all" href="/?tasks=1">查看全部</a>'}</div>
-      ${chat ? `<button class="new-task-button" id="new-task" title="为一个研究课题建立独立任务">${icon('plus')}<span>新建任务</span></button>` : `<a class="new-task-button" href="/?new-task=1">${icon('plus')}<span>新建任务</span></a>`}
-      <div id="task-list" class="task-list"></div><p id="tasks-empty" class="sidebar-empty">把需要持续跟进的研究单独建成任务。</p>
-      ${chat ? '<button class="subtle archived-toggle" id="archived-toggle" hidden>查看已归档任务</button>' : ''}
-    </div></nav>${account}`;
-  const reopen = document.createElement('button');
-  reopen.type = 'button';
-  reopen.id = 'sidebar-reopen';
-  reopen.className = 'icon-button sidebar-reopen';
-  reopen.title = reopen.ariaLabel = '展开导航栏';
-  reopen.setAttribute('aria-controls', 'sidebar');
-  reopen.innerHTML = icon('panel');
-  document.querySelector('.topbar').prepend(reopen);
+  const reopen = document.querySelector('#sidebar-reopen');
+  if (!reopen || sidebar.dataset.bound) return;
+  sidebar.dataset.bound='true';
+  initializeRetrievalStatus();
+  let animationTimer,contentMotion;
+  const content=document.querySelector('main');
   const desktop = matchMedia('(min-width: 761px)');
   let collapsed = false;
   try { collapsed = localStorage.getItem('lodestar-sidebar-collapsed') === 'true'; } catch {}
@@ -56,66 +27,67 @@ export function initializeNavigation() {
     reopen.setAttribute('aria-expanded', String(!collapsed));
   }
   function toggle(value) {
+    const before=content?.getBoundingClientRect().left;
+    contentMotion?.cancel();
+    clearTimeout(animationTimer);
+    document.documentElement.classList.add('navigation-changing');
     collapsed = value;
     try { localStorage.setItem('lodestar-sidebar-collapsed', String(value)); } catch {}
     apply();
+    // Reflow text once, then move the settled content on the compositor.
+    // Animating margin on a long transcript would rewrap every frame.
+    const shift=before-content?.getBoundingClientRect().left;
+    if(shift && content?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      contentMotion=content.animate([{transform:`translateX(${shift}px)`},{transform:'none'}],
+        {duration:180,easing:'cubic-bezier(.22,1,.36,1)'});
+    }
+    animationTimer=setTimeout(()=>document.documentElement.classList.remove('navigation-changing'),220);
     (value ? reopen : sidebar.querySelector('#sidebar-toggle')).focus();
   }
   sidebar.querySelector('#sidebar-toggle').onclick = () => toggle(true);
   reopen.onclick = () => toggle(false);
   desktop.addEventListener('change', apply);
   apply();
+
 }
 
-const APPEARANCE_KEY='lodestar-appearance';
-const HEX_COLOR=/^#[0-9a-f]{6}$/i;
-export function normalizeAppearance(value) {
-  const color=v=>typeof v==='string' && HEX_COLOR.test(v) ? v.toLowerCase() : 'default';
-  return {accent:color(value?.accent),bubble:color(value?.bubble)};
-}
-function luminance(color) {
-  const values=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255)
-    .map(v=>v<=0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4);
-  return values[0]*0.2126+values[1]*0.7152+values[2]*0.0722;
-}
-export function contrastRatio(a,b) {
-  const [dark,light]=[luminance(a),luminance(b)].sort((a,b)=>a-b);
-  return (light+0.05)/(dark+0.05);
-}
-function foreground(background) {
-  return contrastRatio(background,'#000000')>contrastRatio(background,'#ffffff') ? '#000000' : '#ffffff';
-}
-function readableAccent(color) {
-  const channels=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
-  for(let step=0;step<=20;step++) {
-    const shade='#'+channels.map(v=>Math.round(v*(1-step/20)).toString(16).padStart(2,'0')).join('');
-    if(contrastRatio(shade,'#ffffff')>=4.5) return shade;
+// Secondary workspace pages share the same mobile focus boundary and task links.
+export async function initializePageNavigation() {
+  const $=s=>document.querySelector(s),sidebar=$('#sidebar'),main=$('#main'),menu=$('#menu'),backdrop=$('#nav-backdrop');
+  if(!sidebar||!main||!menu||!backdrop)return;
+  function close(restore=false) {
+    sidebar.classList.remove('open');backdrop.hidden=true;main.inert=false;menu.setAttribute('aria-expanded','false');
+    if(restore)menu.focus();
   }
-  return '#000000';
+  menu.onclick=()=>{
+    if(sidebar.classList.contains('open'))return close(true);
+    sidebar.classList.add('open');backdrop.hidden=false;main.inert=true;menu.setAttribute('aria-expanded','true');sidebar.querySelector('a,button')?.focus();
+  };
+  backdrop.onclick=()=>close(true);
+  document.addEventListener('keydown',event=>{
+    if(!sidebar.classList.contains('open'))return;
+    if(event.key==='Escape')return close(true);
+    if(event.key!=='Tab')return;
+    const links=[...sidebar.querySelectorAll('a[href],button:not([disabled])')].filter(e=>e.getClientRects().length);
+    const first=links[0],last=links.at(-1);
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  });
+  window.addEventListener('resize',()=>{if(innerWidth>760)close();});
+  try {
+    const response=await fetch('/api/library');if(!response.ok)return;
+    const value=await response.json(),tasks=value.items.filter(t=>t.id!=='main'&&t.status!=='archived');
+    $('#task-count').textContent=value.items.filter(t=>t.id!=='main').length;
+    $('#tasks-empty').hidden=!!tasks.length;
+    $('#tasks-empty').textContent=value.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
+    const rows=tasks.map(t=>{
+      const link=document.createElement('a');link.className='nav-item';link.href='/?item='+encodeURIComponent(t.id);
+      const label=document.createElement('span');label.className='task-name';label.textContent=t.name;link.append(label);return link;
+    });
+    $('#task-list').replaceChildren(...rows);
+  }catch{$('#tasks-empty').textContent='任务列表暂时不可用';}
 }
-export function appearanceTokens(value) {
-  const settings=normalizeAppearance(value),custom=settings.accent!=='default';
-  const raw=custom ? settings.accent : '#0071e3',accent=custom ? readableAccent(raw) : raw;
-  const bubble=settings.bubble==='default' ? '#f5f5f7' : settings.bubble;
-  return {'--accent':accent,'--focus':accent+'26','--focus-border':accent+'66',
-    '--accent-line':accent+'30','--accent-selection':accent+'1a','--accent-soft':accent+'0d','--accent-outline':accent+'24',
-    '--primary-bg':custom ? raw : '#1d1d1f','--primary-fg':custom ? foreground(raw) : '#ffffff',
-    '--primary-hover':custom ? raw : '#3a3a3c','--primary-border':custom ? accent+'40' : 'transparent',
-    '--nav-active-bg':custom ? raw+'12' : '#ffffff','--nav-active-ink':custom ? accent : '#1d1d1f',
-    '--continue-ink':custom ? accent : '#68558c','--continue-bg':custom ? raw+'16' : '#f2eef8',
-    '--source-bg':custom ? raw+'0d' : '#f6f8fb','--source-border':custom ? accent+'24' : '#dfe4ed',
-    '--source-hover-bg':custom ? raw+'1a' : '#eef4fa','--source-hover-ink':custom ? accent : '#17497e',
-    '--source-host':custom ? accent : '#5c6b7b',
-    '--user-bubble-bg':bubble,'--user-bubble-ink':settings.bubble==='default' ? '#1d1d1f' : foreground(bubble),
-    '--user-bubble-shadow':settings.bubble==='default' ? 'none' : 'inset 0 0 0 1px #0000000c'};
-}
-function readAppearance() {
-  try {return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_KEY) || '{}'));}
-  catch {return normalizeAppearance({});}
-}
-function applyAppearance(value) {
-  for(const [name,color] of Object.entries(appearanceTokens(value))) document.documentElement.style.setProperty(name,color);
-}
+
 
 export function initializeAppearance() {
   const dialog=document.querySelector('#appearance-dialog'),trigger=document.querySelector('#appearance-settings');
@@ -199,17 +171,30 @@ export function clearFormError(form) {
 }
 
 
+const detailScrollPositions=new WeakMap();
+export function hideDetail({restore=false}={}) {
+  const scroll=document.querySelector('.library-scroll');
+  scroll?.classList.remove('detail-visible');
+  if(restore && scroll)scroll.scrollTop=detailScrollPositions.get(scroll)||0;
+}
 export function revealDetail() {
   const detail=document.querySelector('#entry-detail');
   if(!detail)return;
+  const scroll=detail.closest('.library-scroll');
+  if(scroll && !scroll.classList.contains('detail-visible'))detailScrollPositions.set(scroll,scroll.scrollTop);
+  scroll?.classList.add('detail-visible');
+  detail.querySelector('.detail-back')?.remove();
   const back=document.createElement('button');back.type='button';
   back.className='subtle detail-back';back.textContent='← 返回列表';
   back.onclick=event=>{
     event.stopPropagation();
+    hideDetail({restore:true});
+    if(location.pathname==='/papers') {
+      const url=new URL(location.href);url.searchParams.delete('paper');history.replaceState(null,'',url);
+    }
     const row=document.querySelector('#entry-list .selected') || document.querySelector('#entry-list .library-row');
-    (row || document.querySelector('#entry-list')).scrollIntoView({block:'start'});
     row?.focus({preventScroll:true});
   };
   detail.prepend(back);
-  if(matchMedia('(max-width:1100px)').matches)detail.scrollIntoView({block:'start'});
+  if(scroll && (matchMedia('(max-width:1100px)').matches || scroll.classList.contains('paper-library')))scroll.scrollTop=0;
 }

@@ -1,6 +1,12 @@
 import { escape as esc } from './markdown.mjs';
 
 const phases={
+  await_command_approval:['这一步需要你确认','核对输入框上方的完整命令，批准后 lolo 会接着做'],
+  run_local_command:['正在执行你批准的命令','完成后会展示实际输出'],
+  read_file:['看看文件里怎么写的','正在读取授权目录中的文件'],
+  edit_file:['把这处代码改好','正在保存修改与备份'],
+  write_file:['正在保存文件','完成后可以查看改动'],
+  create_artifact:['把内容整理成文件','正在生成可下载的产物'],
   stopping:['收到，lolo 先停一下','正在收住这轮回复'],
   model_request:['等 lolo 捋一捋','正在等模型开始回复'],
   search_papers:['去论文里找找线索','正在检索候选论文'],
@@ -16,8 +22,9 @@ const phases={
 };
 export function waitingCopy(phase='model_request', elapsed=0) {
   const [title,detail]=phases[phase] || ['把线索整理好','正在准备回答'];
-  return {title,detail:elapsed>=25 ? '这次等得有点久。可以先停止，稍后再试。' :
-    elapsed>=12 && phase==='model_request' ? '模型还没开始输出，稍等一下；也可以先停下。' : detail};
+  const thinking=phase==='model_request';
+  return {title,detail:thinking && elapsed>300 ? '这次思考有点久，可以先停止，再重试。' :
+    thinking && elapsed>=12 ? '模型还没开始输出，稍等一下。' : detail};
 }
 export function waitingHTML() {
   const copy=waitingCopy();
@@ -30,7 +37,7 @@ export function updateWaiting(root,phase,elapsed) {
   card.querySelector('[data-wait-detail]').textContent=copy.detail;
   card.querySelector('[data-wait-elapsed]').textContent=Math.floor(elapsed)+' 秒';
 }
-const reasons={tool_protocol:'模型的工具调用格式未通过校验，这轮已停止。已有执行记录会保留，格式文本不会当作命令执行。',timeout:'模型服务没有及时返回完整回复，可以重新生成再试一次。',
+const reasons={tool_protocol:'这次工具调用的格式没对上，lolo先停一下。已完成的操作和结果会保留，没完成的部分不会冒充成功。',timeout:'模型服务没有及时返回完整回复，可以重新生成再试一次。',
   authentication:'模型服务没有放行请求。请检查密钥、权限或服务配置。',
   rate_limit:'模型服务触发了限流，稍等一会儿再试。',
   request_rejected:'请求被模型服务拦住了。可以重新生成，或换一种说法；这不一定是密钥失效。',
@@ -43,14 +50,16 @@ const reasons={tool_protocol:'模型的工具调用格式未通过校验，这�
 export function answerBody(message) {
   return ['error','cancelled'].includes(message?.kind) ? message.metadata?.partial_answer || '' : message?.content || '';
 }
-export function canContinue(message) {
-  return ['error','cancelled'].includes(message?.kind) && Boolean(answerBody(message).trim());
+export function canContinue(message, historyAfter = 0) {
+  return ['error','cancelled'].includes(message?.kind) && Boolean(answerBody(message).trim())
+    && (!historyAfter || Number(message.id) > historyAfter);
 }
-export function responseNotice(kind,metadata={},detail='') {
+export function responseNotice(kind,metadata={},detail='',retired=false) {
   const stopped=kind==='cancelled';
   const code=metadata.model_error?.code;
   let text=stopped ? (metadata.partial_answer ? '先停在这里，已经写下的内容给你留着～' : '好，这轮先停啦。想继续时，再叫 lolo～') : reasons[code] || metadata.error_message || '这次没能顺利接上。你的问题还在，可以重新生成，让 lolo 再试一次。';
-  if(metadata.partial_answer && !/继续生成/.test(text)) text+=' 想接着写，可以点「继续生成」。';
+  if(retired) text='这条回答的上下文已失效，已有内容保留，请重新提问。';
+  else if(metadata.partial_answer && !/继续生成/.test(text)) text+=' 想接着写，可以点「继续生成」。';
   const title=stopped ? 'lolo 已停下' : metadata.partial_answer ? '这条还没写完' : '这次没接上';
   const diagnostic=metadata.model_error;
   const diagnosticText=diagnostic ? [diagnostic.code,diagnostic.http_status ? 'HTTP '+diagnostic.http_status : ''].filter(Boolean).join(' · ') : detail;

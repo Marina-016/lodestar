@@ -12,7 +12,8 @@ test('a bold URL remains a source link and reaches the source panel', () => {
   const content = `论文链接：**${paper.url}**`;
   const html = markdown(content);
   assert.ok(html.includes('class="inline-source-link"'));
-  assert.ok(html.includes('打开来源'));
+  assert.ok(html.includes('>arXiv</span>'));
+  assert.ok(!html.includes('论文链接：'));
   assert.deepEqual(linkedUrls(content), [paper.url]);
   assert.equal(sourceGroups({content, metadata:{source_details:[paper]}}).references[0].title, paper.title);
 });
@@ -138,7 +139,7 @@ test("original-message links allow only the owned history route",()=>{
 test("external URLs render as compact source actions instead of exposed URLs", () => {
   const url = "https://papers.example/path/to/paper?private-looking-query=1";
   const html = markdown(url);
-  assert.ok(html.includes("打开来源"));
+  assert.ok(html.includes('>papers.example</span>'));
   assert.ok(html.includes("papers.example"));
   assert.ok(!html.includes(`>${url}<`));
   const evidence = evidenceHTML({ url, evidence_readings: [{ text: "excerpt" }] });
@@ -161,4 +162,62 @@ test("quoted multi-line prompts preserve headings, dividers and fenced code", ()
   assert.ok(html.includes("<hr>"));
   assert.ok(html.includes("<pre><code>CueMem locator</code></pre>"));
   assert.ok(!html.includes("### 现状"));
+});
+
+
+test('compact sources clean the reported wrapper without changing citation identity', () => {
+  const url='https://arxiv.org/abs/2611.20119v1';
+  const content=`**链接：** <[打开来源arxiv.org](${url})>`;
+  const html=markdown(content);
+  assert.ok(html.includes('data-link-style="source"'));
+  assert.ok(html.includes('>arXiv</span>'));
+  assert.ok(!html.includes('&lt;') && !html.includes('&gt;'));
+  assert.ok(!html.includes('<strong>链接') && !html.includes('link-host'));
+  assert.ok(html.includes('2611.20119v1'));
+  assert.deepEqual(linkedUrls(content),[url]);
+  assert.equal(sourceGroups({content,metadata:{source_details:[{url,title:'Reported paper'}]}}).references[0].observed,true);
+});
+
+test('named links retain full readable titles without a repeated domain label', () => {
+  const title='A long descriptive paper title that must remain readable on a narrow screen';
+  const html=markdown(`See [${title}](${paper.url}) for details.`);
+  assert.ok(html.includes('data-link-style="text"'));
+  assert.ok(html.includes('>'+title+'</span>'));
+  assert.ok(!html.includes('link-host'));
+  assert.deepEqual(linkedUrls(`[${title}](${paper.url})`),[paper.url]);
+  assert.ok(markdown('链接：这是论文链接的解释，不能被删掉。').includes('链接：这是论文链接的解释，不能被删掉。'));
+});
+
+test('autolinks and source wrappers stay inert for unsafe protocols and code', () => {
+  assert.deepEqual(linkedUrls(`<${paper.url}>`),[paper.url]);
+  const unsafe=markdown('<[source](javascript:alert)> <img src=x onerror=bad>');
+  assert.ok(!unsafe.includes('<a ') && !unsafe.includes('<img'));
+  assert.deepEqual(linkedUrls('`<'+paper.url+'>`'),[]);
+  const lookalike=markdown('https://arxiv.org.evil.example/paper');
+  assert.ok(lookalike.includes('>arxiv.org.evil.example</span>'));
+  assert.ok(!lookalike.includes('>arXiv</span>'));
+});
+
+
+test('blank lines and mixed ordered markers remain one numbered list',()=>{
+  const html=markdown('**优势：**\n\n1. **第一项**——说明\n\n1) **第二项**——说明\n\n1. **第三项**——说明\n\n1) **第四项**——说明');
+  assert.equal((html.match(/<ol(?: | >|>)/g)||[]).length,1);
+  assert.equal((html.match(/<li>/g)||[]).length,4);
+  assert.ok(!html.includes('1)'));
+  assert.ok(html.includes('<strong>第二项</strong>'));
+});
+test('ordered lists retain their start and restart after a separate heading or paragraph',()=>{
+  const html=markdown('5) 第五项\n\n1. 第六项\n\n## 新章节\n\n1. 新的第一项\n\n独立说明\n\n3. 另一张列表');
+  assert.ok(html.includes('<ol start="5">'));
+  assert.ok(html.includes('<ol start="3">'));
+  assert.equal((html.match(/<ol(?: | >|>)/g)||[]).length,3);
+});
+test('list rendering keeps decimals, code, escaping and mixed list families intact',()=>{
+  const html=markdown('1.25 是小数\n\n1. <img src=x>\n\n1) [论文](https://arxiv.org/abs/1706.03762)\n\n- 无序条目\n\n```text\n1. code\n\n1) code\n```');
+  assert.ok(html.includes('1.25 是小数'));
+  assert.ok(html.includes('&lt;img src=x&gt;')&&!html.includes('<img'));
+  assert.equal((html.match(/<ol>/g)||[]).length,1);
+  assert.equal((html.match(/<ul>/g)||[]).length,1);
+  assert.ok(html.includes('<pre><code>1. code\n\n1) code</code></pre>'));
+  assert.deepEqual(linkedUrls('1) [论文](https://arxiv.org/abs/1706.03762)'),['https://arxiv.org/abs/1706.03762']);
 });

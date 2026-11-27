@@ -1,3 +1,4 @@
+import {extractMath} from './math.mjs';
 // Small safe Markdown renderer. Raw HTML is always text; links allow HTTP(S) only.
 export const escape = (value) =>
   String(value ?? "").replace(
@@ -23,10 +24,35 @@ export function displayHost(value) {
 function isRawUrl(value) {
   return /^https?:\/\/\S+$/i.test(String(value || "").trim());
 }
+const sourceNames = new Map([
+  ['arxiv.org', 'arXiv'], ['export.arxiv.org', 'arXiv'],
+  ['github.com', 'GitHub'], ['openreview.net', 'OpenReview'],
+  ['huggingface.co', 'Hugging Face'], ['doi.org', 'DOI'],
+]);
+function sourceLabel(url, label) {
+  const host = displayHost(url), name = sourceNames.get(host) || host;
+  const plain = String(label || '').replace(/\s+/g, '').toLowerCase();
+  const hosts = new Set([host, name, new URL(url).hostname].map(v => v.replace(/\s+/g, '').toLowerCase()));
+  const generic = !plain || isRawUrl(label) || hosts.has(plain) ||
+    ['打开来源','查看来源','打开链接','查看原文','阅读原文','论文链接','原文链接','原文','来源','链接','source','link'].some(prefix =>
+      plain === prefix || [...hosts].some(h => [prefix+h,prefix+':'+h,prefix+'：'+h].includes(plain)));
+  return {host, name:generic ? name : label, compact:generic};
+}
 function externalLink(url, label) {
-  const host = displayHost(url);
-  const visible = !label || isRawUrl(label) ? "打开来源" : label;
-  return `<a class="inline-source-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer" aria-label="打开外部来源：${escape(host)}"><span>${escape(visible)}</span><span class="link-host">${escape(host)}</span><span aria-hidden="true">↗</span></a>`;
+  const {host, name, compact} = sourceLabel(url, label);
+  const paper = ['arxiv.org','export.arxiv.org'].includes(host) ? new URL(url).pathname.match(/^\/(?:abs|pdf)\/(.+?)(?:\.pdf)?$/)?.[1] : '';
+  const destination = host + (paper ? ' · '+paper : '');
+  return `<a class="inline-source-link" data-link-style="${compact ? 'source' : 'text'}" href="${escape(url)}" target="_blank" rel="noopener noreferrer" title="${escape(destination)} · 在新标签页打开" aria-label="${escape(name)}，打开外部来源：${escape(destination)}"><span>${escape(name)}</span><svg class="source-link-arrow" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M4 12 12 4M5 4h7v7"/></svg></a>`;
+}
+// Presentation-only cleanup of a standalone link row; never rewrite stored text.
+function linkRow(text) {
+  const match = text.match(/^\s*(?:\*\*(?:论文链接|原文链接|来源链接|链接|来源)(?:\*\*\s*[:：]|\s*[:：]\*\*)|(?:论文链接|原文链接|来源链接|链接|来源)\s*[:：])\s*(.+?)\s*$/);
+  if (!match) return text;
+  let body = match[1];
+  if (body.startsWith('**') && body.endsWith('**')) body = body.slice(2,-2);
+  if (body.startsWith('<') && body.endsWith('>')) body = body.slice(1,-1);
+  const named = body.match(/^\[[^\]\n]+\]\(([^\s)]+)\)$/);
+  return safeUrl(named ? named[1] : body) ? body : text;
 }
 function localHistoryUrl(value) {
   if(typeof value!=="string" || !value.startsWith("/history?")) return "";
@@ -34,8 +60,9 @@ function localHistoryUrl(value) {
   return [...params.keys()].every(k=>["item","message"].includes(k)) && /^[a-zA-Z0-9_-]+$/.test(params.get("item") || "") && /^[1-9][0-9]*$/.test(params.get("message") || "") ? value : "";
 }
 function inline(text, links) {
+  text = linkRow(text);
   const token =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|<\[[^\]\n]+\]\([^\s)]+\)>|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
   let out = "",
     cursor = 0;
   for (const match of text.matchAll(token)) {
@@ -46,12 +73,13 @@ function inline(text, links) {
     else if (part.startsWith("**"))
       out += `<strong>${inline(part.slice(2, -2), links)}</strong>`;
     else {
-      let label = part,
-        url = part;
-      if (part.startsWith("[")) {
-        const p = part.lastIndexOf("](");
-        label = part.slice(1, p);
-        url = part.slice(p + 2, -1);
+      const link = part.startsWith("<") && part.endsWith(">") ? part.slice(1,-1) : part;
+      let label = link,
+        url = link;
+      if (link.startsWith("[")) {
+        const p = link.lastIndexOf("](");
+        label = link.slice(1, p);
+        url = link.slice(p + 2, -1);
       }
       const safe = safeUrl(url) || localHistoryUrl(url);
       if (safeUrl(safe)) links?.push(safe);
@@ -65,9 +93,14 @@ function inline(text, links) {
   }
   return out + escape(text.slice(cursor));
 }
+function listItem(line) {
+  const match=/^[ \t]*(?:([-*+])|(\d{1,9})[.)、．])[ \t]+(.*)$/.exec(line);
+  return match ? {ordered:!!match[2],start:Number(match[2]||1),text:match[3]} : null;
+}
 export function markdown(source, links = null) {
   const renderInline = (text) => inline(text, links);
-  const lines = String(source ?? "")
+  const math=extractMath(source);
+  const lines = math.source
     .replace(/\r/g, "")
     .split("\n");
   let out = "",
@@ -127,21 +160,24 @@ export function markdown(source, links = null) {
             .join("") +
           "</tr>";
       out += "</tbody></table></div>";
-    } else if (/^\s*([-*+] |\d+\. )/.test(line)) {
+    } else if (listItem(line)) {
       flush();
-      const ordered = /^\s*\d+\./.test(line),
-        tag = ordered ? "ol" : "ul";
-      out += `<${tag}>`;
-      let start = i;
-      while (
-        i < lines.length &&
-        (ordered ? /^\s*\d+\.\s/ : /^\s*[-*+]\s/).test(lines[i])
-      ) {
-        out += `<li>${renderInline(lines[i].replace(/^\s*(?:[-*+]|\d+\.)\s+/, ""))}</li>`;
+      const first=listItem(line),tag=first.ordered?'ol':'ul';
+      const start=first.ordered&&first.start!==1?` start="${first.start}"`:'';
+      const sameList=item=>item&&item.ordered===first.ordered;
+      out+=`<${tag}${start}>`;
+      while(i<lines.length){
+        const item=listItem(lines[i]);
+        if(!sameList(item))break;
+        out+=`<li>${renderInline(item.text)}</li>`;
         i++;
+        // Blank lines separate loose items, not independent lists starting at 1.
+        const gap=i;
+        while(i<lines.length&&!lines[i].trim())i++;
+        if(i>gap&&!sameList(listItem(lines[i]||''))){i=gap;break;}
       }
       i--;
-      out += `</${tag}>`;
+      out+=`</${tag}>`;
     } else if (/^>\s?/.test(line)) {
       flush();
       const quoted = [];
@@ -157,7 +193,7 @@ export function markdown(source, links = null) {
     else p.push(line);
   }
   flush();
-  return out;
+  return math.restore(out);
 }
 
 // Use the same parser as the displayed answer; code samples are not citations.

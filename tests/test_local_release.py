@@ -1,3 +1,4 @@
+from http.server import ThreadingHTTPServer
 """Local release startup must not mutate another running workspace."""
 from pathlib import Path
 from contextlib import closing, redirect_stdout
@@ -71,7 +72,7 @@ class LocalStartupTests(unittest.TestCase):
         factory = Mock(wraps=server.WebApp)
         with patch('lodestar.web.server.WebApp', factory), \
                 patch('lodestar.web.server.LLMClient', side_effect=AssertionError('model called')), \
-                patch.object(server.ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
+                patch.object(ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
                 redirect_stdout(StringIO()):
             server.serve(0, False, self.config)
         factory.assert_called_once()
@@ -97,7 +98,7 @@ class LocalStartupTests(unittest.TestCase):
 
     def test_explicit_data_directory_does_not_touch_default_directory(self):
         separate = self.root / 'separate'
-        with patch.object(server.ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
+        with patch.object(ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
                 redirect_stdout(StringIO()):
             server.serve(0, False, self.config, data_dir=separate)
         self.assertTrue((separate / 'web.db').is_file())
@@ -114,7 +115,7 @@ class LocalStartupTests(unittest.TestCase):
 
         app.close.side_effect = during_close
         with patch('lodestar.web.server.WebApp', return_value=app), \
-                patch.object(server.ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
+                patch.object(ThreadingHTTPServer, 'serve_forever', side_effect=KeyboardInterrupt), \
                 redirect_stdout(StringIO()):
             server.serve(0, False, self.config)
         app.close.assert_called_once()

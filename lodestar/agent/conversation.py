@@ -10,6 +10,7 @@ from lodestar.agent.project_plan import generate
 from lodestar.agent.evidence import merge_sources, source_details
 from lodestar.memory import learning, repo
 from lodestar.chat_settings import snapshot
+from lodestar.time_context import message_time
 
 
 def _history_context(history, char_budget=24000, *, focused_reference=False):
@@ -52,7 +53,9 @@ def _history_context(history, char_budget=24000, *, focused_reference=False):
             available = char_budget - len(marker)
             head = available * 2 // 3
             content = content[:head] + marker + content[-(available - head):]
-        kept.append({'role': message['role'], 'content': content, **({'message_id':message['id']} if message.get('id') else {})})
+        kept.append({'role': message['role'], 'content': content,
+                     **({'message_id':message['id']} if message.get('id') else {}),
+                     **({'created_at':message_time(message['created_at'])} if 'created_at' in message else {})})
         char_budget -= len(content)
     return list(reversed(kept))
 
@@ -99,7 +102,8 @@ class ConversationAgent:
             if context:
                 metadata.update(source_details=source_details(context.get('candidates', []) + context.get('papers', [])),
                                 candidates=context.get('candidates', []),
-                                dialogue_events=context.get('dialogue_events', []))
+                                dialogue_events=context.get('dialogue_events', []),
+                                model_calls=context.get('model_calls', []))
                 with self.ws.conn:
                     self.ws.conn.execute('UPDATE agent_sessions SET evidence=? WHERE conversation_id=?',
                         (json.dumps(context.get('papers', []), ensure_ascii=False), conversation_id))
@@ -122,13 +126,14 @@ class ConversationAgent:
             return {'status': 'error', 'conversation_id': conversation_id, 'answer': answer,
                     'model_error': diagnostic, 'error_message': error_message,
                     'model_configuration': snapshot(self.ws.config),
+                    'model_calls':context.get('model_calls',[]),
                     'dialogue_events': context.get('dialogue_events', []),
                     'candidates': context.get('candidates', [])}
 
     def _turn(self, conversation_id, message, *, user_id='default', intent='auto',
              technology=None, method='', feedback='discussed', days=7, on_text=None, on_progress=None, memory_notes=None, check_cancel=None,
              assistant_tools=None, history_after=0, track_exposure=True, execution_policy=None, reference_text='',
-             reuse_user_message_id=None):
+             reuse_user_message_id=None, user_agenda=None):
         session = self._session(conversation_id, user_id)
         if not message.strip():
             raise ValueError('message is required')
@@ -276,7 +281,14 @@ class ConversationAgent:
                 ongoing=continuity.packet(self.ws.conn,conversation_id,user_message['id'],history_after,message)
                 ongoing['current_user_message_id']=user_message['id']
                 working_tools=continuity.tool(self.ws.conn,conversation_id,user_message['id'],history_after)
-                context = {'conversation_continuity':ongoing,'message': message, 'reference_text': reference_text, 'candidates': candidates,
+                retry_packet = None
+                if reuse_user_message_id is not None and user_message['id'] > history_after:
+                    retired = self.ws.conn.execute("SELECT metadata FROM messages WHERE conversation_id=? AND id>? AND kind='superseded' ORDER BY id DESC LIMIT 1", (conversation_id,user_message['id'])).fetchone()
+                    if retired:
+                        retry_packet = json.loads(retired['metadata'] or '{}').get('retry_evidence')
+                    if retry_packet:
+                        candidates = merge_sources(retry_packet.get('candidates', []) + retry_packet.get('sources', []))[-32:]
+                context = {'user_agenda':user_agenda or {},'retry_evidence':retry_packet,'conversation_continuity':ongoing,'message': message, 'reference_text': reference_text, 'candidates': candidates,
                     'paper_focus': focus if focus_used else None,
                     'omit_inherited_bodies': not (focus_used or technical_followup),
                     'paper_recommendation': {'discover_new': discover_new, 'excluded': introduced} if discover_new else {},
@@ -312,6 +324,7 @@ class ConversationAgent:
                     trace.dump_jsonl()
                 answer, grounding = context['answer'], context['grounding']
                 result = {'status': 'answered', 'evidence_reused': len(sources), 'supplement_reads': supplements,
+                          'time_context':context.get('time_context'),
                           'grounding': grounding, 'dialogue_events': events, 'candidates': context['candidates'],
                           'source_details': source_details(context['candidates'] + context['papers']),
                           'suggested_prompts': context.get('suggested_prompts', [])}
@@ -326,7 +339,7 @@ class ConversationAgent:
         model_configuration = snapshot(self.ws.config)
         result['model_configuration'] = model_configuration
         assistant_message = repo.add_message(self.ws.conn, conversation_id, 'assistant', answer,
-                         task_id=result.get('task_id') or session['task_id'], metadata={'intent': intent, 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration})
+                         task_id=result.get('task_id') or session['task_id'], metadata={'intent': intent, 'time_context':result.get('time_context'), 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration})
         # Persist a small pointer separately from retrieved evidence bodies.
         with self.ws.conn:
             row = self.ws.conn.execute('SELECT metadata FROM messages WHERE id=?', (assistant_message['id'],)).fetchone()
@@ -347,7 +360,7 @@ class ConversationAgent:
                 result['learning_exposure_status'] = 'cancelled' if getattr(error, 'code', None) == 'cancelled' else 'error'
                 result['learning_exposure_error'] = type(error).__name__
                 result['warning'] = '讲解已保留，方法接触记录更新未完成；未提升掌握程度。'
-            metadata = {'intent': intent, 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration, **{k: v for k, v in result.items()
+            metadata = {'intent': intent, 'time_context':result.get('time_context'), 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration, **{k: v for k, v in result.items()
                 if k.startswith('learning_exposure')}}
             with self.ws.conn:
                 metadata['paper_focus'] = result.get('paper_focus')

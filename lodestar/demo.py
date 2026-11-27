@@ -175,7 +175,7 @@ DEMO_PROJECT_LINKS = {
         "gap": "Lodestar 可以保留成功轨迹，但还没有晋升规则，无法只把可迁移的子任务知识转成 Skill。",
         "fit": "跨任务迁移结果可以为粒度、格式和负迁移提供可量化的准入门槛。",
         "integration": "研究轨迹 → Skill 候选 → 评测门",
-        "files": ["lodestar/harness/codex.py", "lodestar/trace/recorder.py", "lodestar/eval/harness.py"],
+        "files": ["lodestar/agent/dialogue.py", "lodestar/trace/recorder.py", "lodestar/eval/harness.py"],
         "memory_concept": "Skill Transfer",
     },
     "demo-ls-004": {
@@ -183,7 +183,7 @@ DEMO_PROJECT_LINKS = {
         "gap": "工具和 Skill 候选目前独立召回，冗余度和整体上下文成本还没有作为一个集合统一优化。",
         "fit": "预算感知的集合选择，可以把上下文组装变成带有成本和质量指标的明确产品决策。",
         "integration": "工具注册表 → 选择器 → Harness → 评测",
-        "files": ["lodestar/tools/registry.py", "lodestar/harness/codex.py", "lodestar/eval/harness.py"],
+        "files": ["lodestar/tools/registry.py", "lodestar/agent/dialogue.py", "lodestar/eval/harness.py"],
         "memory_concept": "Budget-Aware Skill Selection",
     },
 }

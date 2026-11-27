@@ -27,6 +27,8 @@ URL = re.compile(r'https://(?:arxiv\.org/(?:abs|pdf)/\d{4}\.\d{4,5}(?:v\d+)?(?:\
 
 def initialize(ws):
     ws.conn.executescript(SCHEMA)
+    from lodestar.web import paper_notes
+    paper_notes.initialize(ws.conn)
 
 def ensure_state(conn, paper_id):
     old = conn.execute('SELECT status FROM library_paper_projects WHERE paper_id=? ORDER BY updated_at DESC LIMIT 1',(paper_id,)).fetchone()
@@ -141,6 +143,8 @@ def detail(ws,paper_id,project_id=None):
     value['paper']=enrich(ws.conn,value['paper'])
     value['evidence']=evidence(ws.conn,paper_id)[:40]
     value['origins']=[dict(r) for r in ws.conn.execute('SELECT * FROM paper_origins WHERE paper_id=? ORDER BY message_id DESC LIMIT 40',(paper_id,))]
+    from lodestar.web import paper_notes
+    value['discussions']=paper_notes.catalog(ws,paper_id)
     return value
 
 def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1):

@@ -14,7 +14,10 @@ test('waiting shows honest phases and elapsed time without invented progress',()
   assert.doesNotMatch(waitingHTML(),/\d+%/);
   assert.match(waitingCopy('read_paper').detail,/读取相关段落/);
   assert.match(waitingCopy('model_request',15).detail,/还没开始输出/);
-  assert.match(waitingCopy('model_request',30).detail,/可以先停止/);
+  for(const seconds of [0,15,25,30,299,300]) assert.doesNotMatch(waitingCopy('model_request',seconds).detail,/停止|暂停|重试|停下/);
+  assert.match(waitingCopy('model_request',300.001).detail,/可以先停止.*重试/);
+  for(const phase of ['await_command_approval','stopping','read_file','run_local_command'])
+    assert.equal(waitingCopy(phase,600).detail,waitingCopy(phase,0).detail);
 });
 test('friendly notices retain diagnostics safely and distinguish cancellation',()=>{
   const failed=responseNotice('error',{model_error:{code:'authentication',http_status:403}});

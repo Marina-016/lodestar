@@ -90,6 +90,66 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.app.state('main')['messages'],[])
         self.assertEqual(self.app.state(b)['learning'],[])
 
+    def test_unexpected_stream_failure_preserves_chunks_receipts_and_resumable_kind(self):
+        receipt = {'action': 'save_memory', 'memory_id': 'committed-action'}
+        def broken(ws, llm, context, project_id, **callbacks):
+            run = ws.conn.execute("SELECT id FROM web_runs WHERE status='running'").fetchone()[0]
+            with ws.conn:
+                self.app.record_action(ws, run, receipt)
+            callbacks['on_text']('已经收到的正文🙂')
+            callbacks['on_text']('\n下一段尚未完成')
+            raise RuntimeError('PRIVATE_EXCEPTION_BODY')
+        with patch('lodestar.agent.dialogue.gather', side_effect=broken):
+            result = self.wait(self.app.submit('main', '保留部分回答', 'partial-exception'))
+        self.assertEqual(result['run']['status'], 'error')
+        reopened = WebApp(self.config, llm_factory=FakeLLM)
+        try:
+            rows = reopened.state()['messages']
+            self.assertEqual(len(rows), 2)
+            answer = rows[-1]
+            self.assertEqual(answer['kind'], 'error')
+            self.assertEqual(answer['metadata']['partial_answer'], '已经收到的正文🙂\n下一段尚未完成')
+            self.assertEqual(answer['metadata']['action_receipts'], [receipt])
+            from lodestar.agent.continuation import can_continue
+            self.assertTrue(can_continue(answer))
+            self.assertNotIn('PRIVATE_EXCEPTION_BODY', json.dumps(reopened.state()))
+            self.assertEqual(json.loads(result['run']['result'])['partial_answer'], answer['metadata']['partial_answer'])
+        finally:
+            reopened.close()
+
+    def test_unexpected_failure_after_answer_commit_preserves_answer_once(self):
+        with patch('lodestar.agent.dialogue.gather', side_effect=self.gather), \
+                patch('lodestar.web.model_health.observe', side_effect=RuntimeError('PRIVATE_EXCEPTION_BODY')):
+            result = self.wait(self.app.submit('main', '已提交的正文', 'committed-error'))
+        rows = self.app.state()['messages']
+        self.assertEqual(result['run']['status'], 'error')
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]['metadata']['partial_answer'], '测试回答：已提交的正文')
+        self.assertEqual(rows[-1]['kind'], 'error')
+
+    def test_model_initialization_failure_keeps_current_question_and_reference(self):
+        self.app.llm_factory = Mock(side_effect=RuntimeError('PRIVATE_EXCEPTION_BODY'))
+        result = self.wait(self.app.submit('main', '当前问题', 'initialization-error', reference_text='参考材料'))
+        rows = self.app.state()['messages']
+        self.assertEqual(result['run']['status'], 'error')
+        self.assertEqual([r['role'] for r in rows], ['user', 'assistant'])
+        self.assertEqual(rows[0]['metadata']['reference_text'], '参考材料')
+        self.assertEqual(rows[-1]['kind'], 'error')
+        self.assertNotIn('PRIVATE_EXCEPTION_BODY', json.dumps(self.app.state()))
+
+    def test_post_completion_audit_failure_does_not_replace_delivered_answer(self):
+        def gather(ws, llm, context, project_id, **callbacks):
+            context['papers'] = [{'source_type': 'paper', 'url': 'https://example.org/paper', 'content': 'Paper excerpt'}]
+            return self.gather(ws, llm, context, project_id, **callbacks)
+        with patch('lodestar.agent.dialogue.gather', side_effect=gather), \
+                patch.object(self.app, '_record_reply_exposure', side_effect=RuntimeError('PRIVATE_AUDIT_ERROR')):
+            result = self.wait(self.app.submit('main', '完整回答', 'completed-audit-error'))
+            self.app.close()
+        rows = self.app.state()['messages']
+        self.assertEqual(result['run']['status'], 'completed')
+        self.assertEqual(rows[-1]['kind'], 'text')
+        self.assertEqual(rows[-1]['content'], '测试回答：完整回答')
+
     def test_request_key_deduplicates_and_events_recover(self):
         with patch('lodestar.agent.dialogue.gather',side_effect=self.gather):
             run=self.app.submit('main','测试问题','same-key')
@@ -218,7 +278,9 @@ class WebTest(unittest.TestCase):
 
     def test_settings_saved_during_run_do_not_mutate_frozen_config(self):
         from dataclasses import replace
-        app = WebApp(replace(self.config, llm_provider='dashscope', model='qwen3.8-flash'), llm_factory=FakeLLM)
+        # The fixture must own this app too, so tearDown joins its worker before deleting the database.
+        self.app.close()
+        self.app = app = WebApp(replace(self.config, llm_provider='dashscope', model='qwen3.8-flash'), llm_factory=FakeLLM)
         ready, release = threading.Event(), threading.Event()
         captured = []
         def gather(ws, llm, context, project_id, **callbacks):
@@ -288,11 +350,20 @@ class WebTest(unittest.TestCase):
             self.assertIn(self.app.token,response.text)
             self.assertIn("frame-ancestors 'none'",response.headers['Content-Security-Policy'])
             self.assertEqual(client.get(url+'/api/state',headers={'Host':'evil.test'},timeout=3).status_code,403)
-            self.assertEqual(client.post(url+'/api/items',json={'name':'A'},timeout=3).status_code,403)
+            stale=client.post(url+'/api/items',json={'name':'A'},headers={'X-Lodestar-Token':'old-page-token'},timeout=3)
+            self.assertEqual(stale.status_code,403)
+            self.assertEqual(stale.json()['error'],'页面已过期，请刷新后再试。')
+            with self.app.workspace() as ws:
+                self.assertFalse(ws.conn.execute("SELECT 1 FROM web_items WHERE name='A'").fetchone())
             self.assertEqual(client.post(url+'/api/items',json={'name':'A'},headers={'X-Lodestar-Token':self.app.token,'Origin':'https://evil.test'},timeout=3).status_code,403)
             good=client.post(url+'/api/items',json={'name':'A'},headers={'X-Lodestar-Token':self.app.token},timeout=3)
             self.assertEqual(good.status_code,201)
             self.assertEqual(client.get(url+'/style.css',timeout=3).status_code,200)
+            composer = client.get(url+'/composer.mjs',timeout=3)
+            self.assertEqual(composer.status_code,200)
+            self.assertIn('javascript',composer.headers['Content-Type'])
+            for asset in ('math.mjs','math.bundle.mjs','math-notices.txt'):
+                self.assertEqual(client.get(url+'/'+asset,timeout=3).status_code,200)
             companion = client.get(url+'/companion.mjs',timeout=3)
             self.assertEqual(companion.status_code,200)
             self.assertIn('javascript',companion.headers['Content-Type'])
@@ -302,9 +373,11 @@ class WebTest(unittest.TestCase):
             actions = client.get(url+'/actions.mjs',timeout=3)
             self.assertEqual(actions.status_code,200)
             self.assertIn('javascript',actions.headers['Content-Type'])
-            insights = client.get(url+'/insights.mjs',timeout=3)
-            self.assertEqual(insights.status_code,200)
-            self.assertIn('workspaceMetrics', insights.text)
+            retired = client.get(url+'/insights.mjs',timeout=3)
+            self.assertEqual(retired.status_code,404)
+            followups = client.get(url+'/followups.mjs',timeout=3)
+            self.assertEqual(followups.status_code,200)
+            self.assertIn('nextStepsHTML',followups.text)
             quotes = client.get(url+'/quote.mjs',timeout=3)
             self.assertEqual(quotes.status_code,200)
             self.assertIn('quoteMarkdown', quotes.text)

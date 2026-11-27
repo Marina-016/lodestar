@@ -17,6 +17,8 @@ import requests
 API_URL = 'https://export.arxiv.org/api/query'
 INTERVAL = 3.1
 CACHE_TTL = 900
+PROBE_FRESH_SECONDS = 300
+PROBE_FAILURE_SECONDS = 60
 
 
 class ArxivUnavailable(requests.RequestException):
@@ -48,7 +50,11 @@ class ArxivClient:
         self.path = Path(path)
         self.clock, self.sleep = clock, sleep
 
-    def query(self, params, timeout=30):
+    def probe(self):
+        """Check one public record, sharing the request gate and recent results."""
+        return self.query({'id_list': '1706.03762', 'max_results': 1}, timeout=6, _probe=True)
+
+    def query(self, params, timeout=30, *, _probe=False):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         key = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
         conn = sqlite3.connect(self.path, timeout=60)
@@ -65,7 +71,11 @@ class ArxivClient:
             conn.execute('BEGIN IMMEDIATE')
             cached = conn.execute('SELECT fetched,body FROM cache WHERE key=?', (key,)).fetchone()
             now = self.clock()
-            if cached and 0 <= now - cached[0] < CACHE_TTL:
+            if _probe:
+                recent = conn.execute('SELECT started+elapsed,outcome FROM requests ORDER BY id DESC LIMIT 1').fetchone()
+                if recent and 0 <= now-recent[0] < (PROBE_FRESH_SECONDS if recent[1]=='ok' else PROBE_FAILURE_SECONDS):
+                    return None
+            if not _probe and cached and 0 <= now - cached[0] < CACHE_TTL:
                 return Feed(cached[1], datetime.fromtimestamp(cached[0], timezone.utc).isoformat(), True)
             last, cooldown, kind = conn.execute('SELECT last_start,cooldown,kind FROM state WHERE id=1').fetchone()
             if cooldown > now:
@@ -95,8 +105,10 @@ class ArxivClient:
                 conn.execute('INSERT OR REPLACE INTO cache VALUES(?,?,?)', (key, fetched, response.text))
                 conn.execute('DELETE FROM cache WHERE fetched<?', (fetched-86400,))
                 outcome = 'ok'
+                conn.execute("UPDATE state SET cooldown=0,kind='ok' WHERE id=1")
                 return Feed(response.text, datetime.fromtimestamp(fetched, timezone.utc).isoformat(), False)
             except (requests.Timeout, requests.ConnectionError) as exc:
+                outcome='timeout' if isinstance(exc,requests.Timeout) else 'connection_error'
                 conn.execute('UPDATE state SET cooldown=?,kind=? WHERE id=1', (self.clock()+10, 'provider_unavailable'))
                 raise ArxivUnavailable(f'arXiv {type(exc).__name__}; cooling down', 10, 'provider_unavailable') from exc
             finally:
@@ -108,7 +120,11 @@ class ArxivClient:
             conn.close()
 
 
-def query(params, timeout=30):
+def cache_path():
     from lodestar.config import WORKSPACE_DIR
     root = Path(os.getenv('LODESTAR_ARXIV_CACHE_DIR', str(WORKSPACE_DIR / 'arxiv-client')))
-    return ArxivClient(root / 'metadata.sqlite').query(params, timeout)
+    return root / 'metadata.sqlite'
+
+
+def query(params, timeout=30):
+    return ArxivClient(cache_path()).query(params, timeout)

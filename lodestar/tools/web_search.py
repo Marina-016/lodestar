@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import requests
 from bs4 import BeautifulSoup
@@ -11,6 +12,10 @@ from lodestar.tools.registry import register
 
 LITE_URL = "https://lite.duckduckgo.com/lite/"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+
+class _VerificationRequired(ValueError):
+    pass
 
 
 def _normalize_url(url: str) -> str:
@@ -27,7 +32,7 @@ def _search_duckduckgo(query: str, max_results: int, timeout: int) -> tuple[list
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
     if resp.status_code == 202 or soup.select_one('#challenge-form, .anomaly-modal'):
-        raise ValueError('DuckDuckGo 要求人工验证，当前请求无法取得搜索结果')
+        raise _VerificationRequired('DuckDuckGo 要求人工验证，当前请求无法取得搜索结果')
     links = soup.select("a.result-link")
     if not links and 'no results found' not in soup.get_text(' ', strip=True).lower():
         raise ValueError('DuckDuckGo 返回的页面不包含可识别的搜索结果')
@@ -91,13 +96,44 @@ def tool_search_web(ws, query: str, max_results: int | None = None):
                     'failure_kind': 'provider_unavailable', 'provider': 'aliyun_websearch_mcp'}
     if cfg.web_search_backend != "duckduckgo":
         return {"sources": [], "error": f"不支持 web_search_backend={cfg.web_search_backend!r}（支持 duckduckgo / aliyun_mcp）"}
-    try:
-        sources, note = _search_duckduckgo(query, max_results, cfg.tool_timeout_s)
-        return {"sources": sources, "note": note, "query": query}
-    except (requests.RequestException, ValueError):
-        return {"sources": [], "query": query, "error": "网页搜索暂不可用：公共搜索入口超时或要求人工验证。",
-                "failure_kind": "provider_unavailable",
-                "recovery": "本轮停止重复请求这个入口；服务恢复后可另起请求，或用 read_webpage 直接读取已知的官方页面。论文检索是独立工具，不能代替最新新闻或市场份额证据。"}
+    deadline=time.monotonic()+cfg.tool_timeout_s
+    attempts=0
+    error_type='timeout'
+    for _ in range(2):
+        if getattr(ws,'cancelled',lambda:False)():
+            return {'sources':[],'query':query,'error':'搜索已取消，未继续重试。','failure_kind':'cancelled','attempts':attempts}
+        remaining=deadline-time.monotonic()
+        if remaining<=0:break
+        attempts+=1
+        transient=False
+        try:
+            sources,note=_search_duckduckgo(query,max_results,remaining)
+            return {"sources":sources,"note":note,"query":query,"attempts":attempts}
+        except _VerificationRequired:
+            error_type='human_verification'
+        except requests.Timeout:
+            error_type='timeout';transient=True
+        except requests.exceptions.SSLError:
+            error_type='tls_error'
+        except requests.ConnectionError:
+            error_type='connection';transient=True
+        except requests.HTTPError as error:
+            status=getattr(error.response,'status_code',None)
+            transient=status in (408,500,502,503,504)
+            error_type='rate_limit' if status==429 else 'http_transient' if transient else 'http_error'
+        except requests.RequestException:
+            error_type='transport_error'
+        except ValueError:
+            error_type='unrecognized_response'
+        if not transient:break
+    detail={'timeout':'网络请求超时','connection':'网络连接失败','http_transient':'搜索服务暂时异常',
+            'human_verification':'搜索入口要求人机验证','rate_limit':'搜索入口触发限流',
+            'http_error':'搜索入口拒绝请求','transport_error':'网络请求失败','tls_error':'安全连接校验失败',
+            'unrecognized_response':'搜索入口返回了无法识别的页面'}[error_type]
+    return {"sources":[],"query":query,"error":"网页搜索暂不可用："+detail+('；已自动重试一次。' if attempts==2 else '。'),
+            "failure_kind":"provider_unavailable","provider":"duckduckgo","error_type":error_type,"attempts":attempts,
+            "automatic_retry_exhausted":attempts==2,
+            "recovery":"本轮不要再重复请求这个入口。可选择已知官方页面用 read_webpage 读取，或明确说明证据缺口；不能用无关结果顶替。"}
 
 
 register(

@@ -1,5 +1,6 @@
 """Local paper index: shared reading state, explicit self assessment and source links."""
 from __future__ import annotations
+from datetime import date, datetime, timezone
 import json
 import re
 from lodestar.memory import papers
@@ -43,18 +44,22 @@ def remember(ws, source, *, kind, ref, item_id=None, message_id=None, project_id
     keywords=papers._values(source.get('keywords',[]),'关键词',30,80)
     if row:
         paper_id=row['id']
-        # An index may fill a missing title; it never overwrites user-curated metadata.
-        if row['title'] in (key,url) and title not in (key,url):
-            conn.execute('UPDATE library_papers SET title=?,revision=revision+1,updated_at=? WHERE id=?',(title,papers._now(),paper_id))
-            # Evidence can introduce a URL before the actual citation supplies metadata.
-            # Fill only empty fields while replacing that URL-only placeholder.
-            for field,values in (('authors',source.get('authors',[])),('keywords',keywords)):
-                if row[field]=='[]' and values:
-                    values=papers._values(values,field,40 if field=='authors' else 30,120 if field=='authors' else 80)
-                    conn.execute('UPDATE library_papers SET '+field+'=? WHERE id=?',(json.dumps(values,ensure_ascii=False),paper_id))
-            year=papers._year(source.get('date'))
-            if row['published_year'] is None and year:
-                conn.execute('UPDATE library_papers SET published_year=? WHERE id=?',(year,paper_id))
+        # Later citations can carry metadata even if the title was already known.
+        fields={}
+        placeholders={key.casefold(),url.casefold()}
+        if row['title'].casefold() in placeholders and title.casefold() not in placeholders:
+            fields['title']=title
+        if not json.loads(row['authors']) and source.get('authors'):
+            fields['authors']=json.dumps(papers._values(source['authors'],'作者',40,120),ensure_ascii=False)
+        if not json.loads(row['keywords']) and keywords:
+            fields['keywords']=json.dumps(keywords,ensure_ascii=False)
+        year=papers._year(source.get('date'))
+        if row['published_year'] is None and year:
+            fields['published_year']=year
+        if fields:
+            assignments=', '.join(f'{name}=?' for name in fields)
+            conn.execute(f'UPDATE library_papers SET {assignments},revision=revision+1,updated_at=? WHERE id=?',
+                (*fields.values(),papers._now(),paper_id))
     else:
         paper_id=papers.save(conn,{'url':url,'title':title,'authors':source.get('authors',[]),
             'keywords':keywords,'published_year':papers._year(source.get('date'))})['paper']['id']
@@ -122,7 +127,141 @@ def sync(ws):
     for r in conn.execute('SELECT id FROM library_papers').fetchall(): ensure_state(conn,r['id'])
 
 def evidence(conn,paper_id):
-    return [dict(r) for r in conn.execute("SELECT e.* FROM paper_origins o JOIN learning_events e ON cast(e.id AS TEXT)=o.ref WHERE o.paper_id=? AND o.kind='learning' AND e.user_id='web:local' AND e.revoked_at IS NULL ORDER BY e.id DESC",(paper_id,))]
+    return [dict(r) for r in conn.execute("""SELECT e.*, m.created_at AS participant_at FROM paper_origins o
+        JOIN learning_events e ON cast(e.id AS TEXT)=o.ref LEFT JOIN messages m ON m.id=o.message_id
+        WHERE o.paper_id=? AND o.kind='learning' AND e.user_id='web:local' AND e.revoked_at IS NULL
+        AND (o.message_id IS NULL OR EXISTS (SELECT 1 FROM messages m JOIN web_items i ON i.conversation_id=m.conversation_id
+            WHERE m.id=o.message_id AND i.id=o.item_id AND i.owner='local' AND m.role='user'
+            AND coalesce(m.kind,'') NOT IN ('superseded','error','cancelled')))
+        ORDER BY e.id DESC""",(paper_id,))]
+
+def _day(value):
+    if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:[T ].+)?',value):
+        return ''
+    try:
+        return date.fromisoformat(value[:10]).isoformat()
+    except ValueError:
+        return ''
+
+
+def _publication(conn, paper):
+    dates={'published':set(), 'preprint':set()}
+    rows=conn.execute("""SELECT m.metadata FROM paper_origins o JOIN messages m ON m.id=o.message_id
+        JOIN web_items i ON i.id=o.item_id AND i.conversation_id=m.conversation_id
+        WHERE o.paper_id=? AND o.kind='message' AND i.owner='local'
+          AND coalesce(m.kind,'') NOT IN ('superseded','error','cancelled')
+        UNION ALL
+        SELECT json_object('source_details',json_array(json(r.source))) FROM paper_origins o
+        JOIN paper_recommendations r ON CAST(r.id AS TEXT)=o.ref
+        WHERE o.paper_id=? AND o.kind='recommendation' AND json_valid(r.source)""",(paper['id'],paper['id']))
+    for row in rows:
+        try:
+            metadata=json.loads(row[0] or '{}')
+        except ValueError:
+            continue
+        if not isinstance(metadata,dict):
+            continue
+        for field in ('source_details','referenced_papers'):
+            sources=metadata.get(field)
+            if not isinstance(sources,list):
+                continue
+            for source in sources:
+                if not isinstance(source,dict):
+                    continue
+                try:
+                    key,_=papers.identity(source.get('url',''))
+                except ValueError:
+                    continue
+                if key!=paper['paper_key']:
+                    continue
+                published=_day(source.get('publication_date')) if source.get('is_published') is True else ''
+                if not published and key.startswith('doi:') and source.get('is_published') is True:
+                    published=_day(source.get('date'))
+                if published:
+                    dates['published'].add(published)
+                if key.startswith('arxiv:') and (preprint:=_day(source.get('date'))):
+                    dates['preprint'].add(preprint)
+    for kind, values in dates.items():
+        if len(values)==1:
+            return {'date':next(iter(values)), 'kind':kind}
+    year=paper.get('published_year')
+    return {'date':str(year), 'kind':'year'} if year else None
+
+
+def _study_time(value):
+    if not isinstance(value,str):
+        return None
+    try:
+        parsed=datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _study_date(ws, paper_id, observations, discussions=None):
+    conn=ws.conn
+    values=[r['participant_at'] or r['created_at'] for r in observations if r['actor']=='user']
+    if discussions is None and conn.execute("""SELECT 1 FROM paper_discussion_notes
+            WHERE paper_id=? AND value_kind<>'discarded' LIMIT 1""",(paper_id,)).fetchone():
+        from lodestar.web import paper_notes
+        discussions=paper_notes.catalog(ws,paper_id,limit=1)
+    if discussions:
+        values.extend(n['discussed_at'] for n in discussions['notes'])
+
+    previous=('inbox','unknown')
+    changes=conn.execute("""SELECT status,mastery,source,created_at FROM paper_study_changes
+        WHERE paper_id=? ORDER BY revision,id""",(paper_id,))
+    for status, mastery, source, when in changes:
+        changed=(status,mastery)!=previous
+        previous=(status,mastery)
+        if not changed or status not in ('reading','read'):
+            continue
+        if source=='user':
+            values.append(when)
+        match=re.fullmatch(r'(reviewed_discussion|user_message|discussion):(\d+)',source)
+        if match:
+            role='assistant' if match[1]=='discussion' else 'user'
+            message=conn.execute("""SELECT m.created_at FROM messages m JOIN web_items i
+                    ON i.conversation_id=m.conversation_id AND i.owner='local'
+                WHERE m.id=? AND m.role=? AND coalesce(m.kind,'') NOT IN ('superseded','error','cancelled')""",
+                (int(match[2]),role)).fetchone()
+            if message:
+                values.append(message[0])
+    latest=max((value for raw in values if (value:=_study_time(raw)) is not None),default=None)
+    return latest.isoformat() if latest else None
+
+
+def _dated(ws,paper,observations=None,discussions=None):
+    paper['publication']=_publication(ws.conn,paper)
+    paper['studied_at']=_study_date(ws,paper['id'],evidence(ws.conn,paper['id']) if observations is None else observations,
+                                  discussions)
+    return paper
+
+
+def _assessment(conn, state, evidence_level, rows):
+    mastery=state['mastery']
+    if mastery!='unknown':
+        label={'aware':'已了解','understand':'能理解','explain':'能讲清','apply':'能应用'}[mastery]
+        return {'kind':'self_report','label':f'自评 · {label}'}
+    if evidence_level!='unknown':
+        label={'can_explain':'有讲解表现','can_implement':'有实现表现','can_apply':'有应用表现'}[evidence_level]
+        return {'kind':'demonstrated','label':f'{label} · 有学习依据'}
+    if any(r['actor']=='user' and r['event']=='self_report' for r in rows):
+        return {'kind':'reported_progress','label':'有学习自述 · 整体掌握待验证'}
+    status=state['status']
+    if status=='read':
+        return {'kind':'read','label':'已读 · 掌握待验证'}
+    if status=='reading' or any(r['actor']=='user' for r in rows):
+        return {'kind':'in_progress','label':'已开始学习 · 掌握待验证'}
+    if status in ('later','archived') and conn.execute(
+            "SELECT 1 FROM paper_study_changes WHERE paper_id=? AND status IN ('reading','read') LIMIT 1",
+            (state['paper_id'],)).fetchone():
+        return {'kind':'in_progress','label':'有学习记录 · 掌握待验证'}
+    if status=='later':
+        return {'kind':'not_started','label':'待学 · 尚无学习记录'}
+    if status=='archived':
+        return {'kind':'not_started','label':'已归档 · 尚无学习记录'}
+    return {'kind':'not_started','label':'尚无学习记录'}
 
 def enrich(conn,paper):
     paper=dict(paper)
@@ -132,34 +271,56 @@ def enrich(conn,paper):
     paper['study_revision']=state['revision'] if state else None
     rows=evidence(conn,paper['id'])
     paper['recorded_keywords']=list(paper.get('keywords',[]))
-    paper['keywords']=list(dict.fromkeys([*paper.get('keywords',[]),*[v for r in rows for v in (r['technology'],r['method']) if v]]))[:30]
     paper['evidence_count']=len(rows)
     levels={'demonstrated_explanation':1,'demonstrated_implementation':2,'demonstrated_application':3}
-    paper['evidence_mastery']=['unknown','can_explain','can_implement','can_apply'][max([levels.get(r['event'],0) for r in rows],default=0)]
+    paper['evidence_mastery']=['unknown','can_explain','can_implement','can_apply'][
+        max((levels.get(r['event'],0) for r in rows if r['actor']=='user'),default=0)]
+    paper['assessment']=_assessment(conn,state,paper['evidence_mastery'],rows) if state else None
     return paper
 
-def detail(ws,paper_id,project_id=None):
+def detail(ws,paper_id,project_id=None,*,topic_id=None):
     value=papers.detail(ws.conn,paper_id,project_id)
     value['paper']=enrich(ws.conn,value['paper'])
-    value['evidence']=evidence(ws.conn,paper_id)[:40]
+    observations=evidence(ws.conn,paper_id)
+    value['evidence']=observations[:40]
     value['origins']=[dict(r) for r in ws.conn.execute('SELECT * FROM paper_origins WHERE paper_id=? ORDER BY message_id DESC LIMIT 40',(paper_id,))]
     from lodestar.web import paper_notes
     value['discussions']=paper_notes.catalog(ws,paper_id)
+    if topic_id and not any(note['id']==topic_id for note in value['discussions']['notes']):
+        matches=paper_notes.catalog(ws,paper_id,topic_id=topic_id,limit=1)['notes']
+        value['discussions']['notes']+=matches
+    _dated(ws,value['paper'],observations,value['discussions'])
     return value
 
-def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1):
-    if not isinstance(query,str) or len(query)>200 or status not in {'',*papers.STATUSES} or mastery not in {'',*MASTERY} or type(page) is not int or not 1<=page<=100000:
+def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1,learned_only=False,sort='',questioned=False):
+    if not isinstance(query,str) or len(query)>200 or status not in {'',*papers.STATUSES} or mastery not in {'',*MASTERY} or sort not in ('','study','publication') or type(page) is not int or not 1<=page<=100000:
         raise ValueError('论文筛选条件无效')
-    # Local data only; enrich keywords from real, non-revoked observations.
+    from lodestar.web import paper_notes
+    # Search paper metadata. Learning observations remain available in the evidence panel.
     rows=[]
-    for r in ws.conn.execute('SELECT * FROM library_papers ORDER BY updated_at DESC,id DESC'):
+    papers_by_update=ws.conn.execute('SELECT * FROM library_papers ORDER BY updated_at DESC,id DESC').fetchall()
+    for r in papers_by_update:
         p=enrich(ws.conn,papers._row(r))
+        if learned_only and (not p['assessment'] or p['assessment']['kind']=='not_started'): continue
         if project_id and not ws.conn.execute('SELECT 1 FROM library_paper_projects WHERE paper_id=? AND project_id=?',(p['id'],int(project_id))).fetchone(): continue
         if status and p['study']['status']!=status: continue
         if mastery and p['study']['mastery']!=mastery: continue
         if query.strip().casefold() not in ' '.join([p['title'],*p['authors'],*p['keywords']]).casefold(): continue
+        if questioned:
+            notes=paper_notes.catalog(ws,p['id'],limit=1,user_state='questioned')['notes']
+            if not notes: continue
+            p['questioned_topic']={key:notes[0][key] for key in ('id','topic')}
         rows.append(p)
-    return {'papers':rows[(page-1)*40:page*40],'total':len(rows),'page':page}
+    if sort:
+        for paper in rows:
+            _dated(ws,paper)
+        rows.sort(key=lambda p: (p['publication'] or {}).get('date','') if sort=='publication' else p['studied_at'] or '',
+                  reverse=True)
+    visible=rows[(page-1)*40:page*40]
+    if not sort:
+        for paper in visible:
+            _dated(ws,paper)
+    return {'papers':visible,'total':len(rows),'page':page}
 
 def update(ws,data,*,source='user'):
     paper_id=data.get('id')

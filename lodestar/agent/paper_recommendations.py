@@ -3,6 +3,38 @@ import json
 import re
 
 
+def normalize_arxiv_url(value):
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r'https://arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)(?:\.pdf)?', value)
+    return 'https://arxiv.org/abs/' + match[1] if match else None
+
+
+# Match only complete URLs supplied by the current user, never links in model text.
+_USER_URL = re.compile(r"https://[^\s<>()[\]{}（）【】《》，。；、！？：\"'`]+")
+
+
+def user_papers(message, reference_text='', *, limit=32):
+    papers = {}
+    # The paper page's Continue Learning action sends this metadata block.
+    lines = reference_text.splitlines()
+    if (len(lines) >= 3 and lines[0] == '论文资料（用户明确引用；以下是元数据，不代表已经阅读全文）'
+            and lines[1].startswith('标题：') and lines[2].startswith('链接：')):
+        url = normalize_arxiv_url(lines[2][3:].strip())
+        if url:
+            papers[url] = {'url':url, 'title':lines[1][3:].strip()[:300],
+                           'source_type':'paper', 'read_depth':'metadata',
+                           'coverage':'user_provided_url_only', 'evidence_origin':'current_user_url'}
+    for match in _USER_URL.finditer(message):
+        url = normalize_arxiv_url(match[0].rstrip('.,;!?:'))
+        if url:
+            papers.setdefault(url, {'url':url, 'source_type':'paper', 'read_depth':'metadata',
+                                    'coverage':'user_provided_url_only', 'evidence_origin':'current_user_url'})
+        if len(papers) >= limit:
+            break
+    return list(papers.values())
+
+
 def paper_key(url):
     match = re.search(r'arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v\d+)?', str(url), re.I)
     return 'arxiv:' + match[1] if match else str(url).rstrip('/')

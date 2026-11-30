@@ -24,7 +24,10 @@ class NavigationTest(unittest.TestCase):
                 self.assertIn(label,current[0].get_text())
                 self.assertEqual(page.select_one('.nav-item.active'),current[0])
                 self.assertEqual(len(page.select('.nav-primary .nav-item')),5)
-                self.assertEqual(len(page.select('.nav-tools .nav-item')),3)
+                self.assertEqual(len(page.select('.nav-tools .nav-item')),2)
+                more = page.select_one('.sidebar-more')
+                self.assertEqual(more.select_one('#nav-engineering')['href'], '/engineering')
+                self.assertEqual(more.has_attr('open'), path == '/engineering')
 
     def test_initial_task_counts_match_visible_rows_without_exposing_archived_names(self):
         tasks=[{'id':'main','name':'主对话','status':'active'},

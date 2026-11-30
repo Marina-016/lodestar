@@ -9,11 +9,8 @@ export function initializeModelSettings({api, getState, getItemId, isBusy, reloa
     $("#model-label").textContent = model;
     $("#model-settings").dataset.enabled = String(getState().enabled);
     $("#model-settings").title = model + " · 模型与推理设置";
-    const reasoning = getState().reasoning;
-    const label = reasoning.options.find((o) => o.value === reasoning.value)?.label || "服务默认";
-    const compact = label.replace("当前思考预算 · ", "");
-    $("#thinking span").textContent = (label.startsWith("当前思考预算") ? "预算 · " : "推理 · ") + compact;
-    $("#thinking").title = "推理设置 · " + label;
+    $("#thinking span").textContent = "思考强度";
+    $("#thinking").title = "调整思考强度";
   }
   let modelCatalog = {}, modelAvailability = {}, settingsGeneration = 0, catalogGeneration = 0;
   function selectedModel() {
@@ -48,7 +45,7 @@ export function initializeModelSettings({api, getState, getItemId, isBusy, reloa
     hiddenModels(getState().model_selection);
     reasoningOptions(getState().reasoning);
     $("#enabled-setting").checked = getState().enabled;
-    $("#catalog-status").textContent = "正在读取服务端模型目录…";
+    $("#catalog-status").textContent = "正在加载可选模型…";
     $('#settings-space').textContent=getState().item.name;
     $("#settings-dialog").showModal();$('#reasoning-options').hidden=false;
     if(focus==='reasoning') $('#reasoning-options button[aria-pressed="true"]')?.focus();
@@ -60,10 +57,10 @@ export function initializeModelSettings({api, getState, getItemId, isBusy, reloa
       hiddenModels(catalog);
       const selected = selectedModel();
       if ($("#model-select").value !== "__custom__") modelOptions(catalog.models, selected);
-      $("#catalog-status").textContent = `${catalog.models.length} 个候选，已隐藏 ${catalog.unavailable.length} 个不可用模型。未验证不代表有免费额度。`;
+      $("#catalog-status").textContent = catalog.models.length ? "" : "暂无可选模型";
     } catch (error) {
       if (revision === catalogGeneration)
-        $("#catalog-status").textContent = "目录读取失败，仍可输入模型 ID。";
+        $("#catalog-status").textContent = "暂时无法加载模型，也可以手动填写。";
     }
   }
   async function chooseModel() {

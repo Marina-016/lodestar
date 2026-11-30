@@ -27,7 +27,7 @@ test('a retired reply retains its prose but offers no continuation or stale inst
   const options={text:'',id:7,message,messages:[message],isBusy:false,referenceCount:0,receipts:[]};
   const retired=assistantHTML({...options,historyAfter:7});
   assert.ok(retired.includes('Saved prose'));
-  assert.ok(retired.includes('上下文已失效'));
+  assert.ok(retired.includes('请重新提问'));
   assert.ok(!retired.includes('continue-answer'));
   assert.ok(!retired.includes('可以点「继续生成」'));
   assert.ok(assistantHTML({...options,historyAfter:6}).includes('continue-answer'));

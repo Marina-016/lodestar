@@ -165,7 +165,7 @@ class ConversationAgent:
             if row is None or row['content'] != message:
                 raise ValueError('reusable user message not found')
             user_message = dict(row)
-        from lodestar.agent.paper_recommendations import paper_link_request, paper_focus
+        from lodestar.agent.paper_recommendations import paper_link_request, paper_focus, user_papers
         focus = paper_focus(self.ws.conn, conversation_id, user_message['id'], history_after, message)
         focus_used = False
         if intent == 'followup' and not reference_text and paper_link_request(message):
@@ -331,9 +331,12 @@ class ConversationAgent:
         from lodestar.agent.paper_recommendations import mentioned_papers
         if result.get('route_reason') != 'resolved paper link':
             mentioned = mentioned_papers(answer, result.get('source_details', []))
+            selected = user_papers(message, reference_text)
+            explicit = selected[0] if len(selected) == 1 else None
+            fallback = explicit if selected else focus if focus_used else None
             result['paper_focus'] = (mentioned[0] if len(mentioned) == 1 or
-                                     (mentioned and re.search(r'介绍|讲解|这篇|那篇', message)) else focus)
-            result['referenced_papers'] = mentioned or ([focus] if focus_used else [])
+                                     (mentioned and re.search(r'介绍|讲解|这篇|那篇', message)) else fallback)
+            result['referenced_papers'] = mentioned or ([fallback] if fallback else [])
         else:
             result['referenced_papers'] = [focus] if focus else []
         model_configuration = snapshot(self.ws.config)

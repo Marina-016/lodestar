@@ -63,10 +63,11 @@ def render(path, items=(), current='main', *, paper_page=False):
       </div><div class="nav-group nav-tools"><div class="nav-group-label">研究工具</div>
         {entry('/research', '', '研究收件箱', 'inbox', '查看项目里的候选论文和研究结果')}
         {entry('/history', '', '搜索对话', 'search', '查找以前的聊天消息和来源')}
-        {entry('/engineering', 'nav-engineering', '工程设计', 'engineering', '架构、设计文档与决策记录')}
       </div><div class="nav-group nav-task-group"><div class="nav-section"><span>研究任务 <span id="task-count" class="section-count">{len(tasks)}</span></span>{all_tasks}</div>{create}
         <div id="task-list" class="task-list">{''.join(rows)}</div><p id="tasks-empty" class="sidebar-empty"{' hidden' if visible else ''}>{empty}</p>{archived_toggle}
-      </div></nav><div class="sidebar-bottom"><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
+      </div></nav><div class="sidebar-bottom"><details class="sidebar-more"{' open' if selected == '/engineering' else ''}><summary>更多</summary>
+        {entry('/engineering', 'nav-engineering', '工程设计', 'engineering', '架构、设计文档与决策记录')}
+      </details><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
     </aside>'''
 
 

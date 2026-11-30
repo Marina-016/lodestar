@@ -14,11 +14,11 @@
 | 研究收件箱 | `/research` | 项目候选、订阅与显式研究操作 |
 | 历史检索 | `/history` | 找回保留的原始消息 |
 
-导航统一由服务端生成，只有一个当前目的地标记；页面加载前恢复侧栏偏好，展开或收起时使用既有合成层动画，避免宽度逐帧重排带来的残留与跳动。移动端导航和文档目录分别控制。
+导航统一由服务端生成，只有一个当前目的地标记。工程设计放在侧栏底部的「更多」中，进入工程设计页面时自动展开该入口。页面加载前恢复侧栏偏好，展开或收起时使用既有合成层动画，避免宽度逐帧重排带来的残留与跳动。移动端导航和文档目录分别控制。
 
 论文详情在各宽度下独立呈现；项目与记忆在窄屏下使用列表/详情切换：选择后直接进入详情，返回时恢复列表原来的位置，不把详情接在几十条列表后面。论文链接保留所选 ID，刷新后仍能打开详情。
 
-论文详情按学习路径划分为“学习笔记”和“论文资料”。默认展示收起的主题目录，标出最近讨论与待厘清状态；首屏保留自动阅读状态和“继续学习”。管理表单、独立自评、学习证据与引用指标放在资料页，指标不自动查询。保存和刷新保留当前页签与未提交草稿，比较表只在内部横向滚动，操作按钮不悬浮遮挡正文。完整用户路径及状态规则见[论文与研究](papers-design.md)。
+论文详情分为“学习记录”和“论文资料”。学习记录顶部显示学习状态、掌握程度和最近学习日期，状态与自评按需展开。主题笔记默认收起，标出最近讨论与待厘清状态，学习依据可展开查看。资料页集中显示书目信息、关键词和项目，可复制引用，引用指标按需查询。 对话内提供学习记录回执和失败重试。论文笔记支持本机草稿恢复和原文摘录，列表的「待厘清」可直达需要复习的主题。保存和刷新保留当前页签与未提交草稿，比较表只在内部横向滚动，操作按钮不悬浮遮挡正文。完整用户路径及状态规则见[论文与研究](papers-design.md)。
 
 ## 对话反馈
 
@@ -38,7 +38,7 @@ stateDiagram-v2
 
 回答菜单使用对齐的单行“重新生成”和“删除回答”，普通操作不附重复说明。错误、执行授权、范围改变等影响决定的信息就地显示。消息显示日期和时间；主对话间隔达到两小时，展示包含日期与时间的对话分隔，打开页面跨过该边界时也会更新。
 
-来源、上下文依据、设置和工作目录以明确入口打开，消息渲染只展示已保存数据。等待中显示真实运行阶段，不把进度文案冒充完成；停止始终可用，较长请求超过五分钟才提示等待处理。
+来源、上下文依据、设置和工作目录以明确入口打开。等待中以简短文案显示当前阶段，失败时说明可采取的操作，技术代码和原始报错留在运行记录中。停止始终可用，较长请求超过五分钟才提示等待处理。回答下方用单个入口直达已保存的论文笔记或阅读进度，失败时原位提供再次尝试。
 
 输入区默认保留两行文字高度，收紧外层留白；超过两行后随输入和自动换行增高，删短或发送后收回。上限为 190 px 且不超过视口高度的 30%，超出时在输入区内滚动。切换聊天宽度或侧栏后重新测量，恢复长草稿时也按内容调整。
 
@@ -56,13 +56,13 @@ stateDiagram-v2
 
 ## 检索状态
 
-顶部使用紧凑状态仅显示 arXiv，不占用聊天正文；切换页面、任务或收起侧栏仍保留，窄屏保持紧凑排列。打开页面或回到前台时自动在后台检测 arXiv，显示“检测中”，不阻塞输入；近期结果、多个标签页与冷却共用，详见[检索与证据](retrieval-reliability.md)。顶部和状态详情均不展示网页检索状态。圆点配合状态文字，不能只靠颜色表示成功或故障。点击打开原生弹出层，展示最近记录、错误原因、耗时及冷却倒计时，支持 Escape 和点击外部关闭；“更新记录”仅重读本地观测，不发起新的搜索。无记录、过期记录及离线模式采用中性色，未经实际成功请求不显示恢复。
+检索诊断仅在工程设计的顶栏显示。打开页面或回到前台时自动检测 arXiv，近期结果、多个标签页与冷却共用，详见[检索与证据](retrieval-reliability.md)。工程页状态圆点配合文字，点击查看最近记录、错误原因、耗时及冷却倒计时，支持 Escape 和点击外部关闭。「更新记录」仅重读本地观测。无记录、过期记录及离线模式采用中性色，未经实际成功请求不显示恢复。
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs` |
-| 回归 | `tests/test_web_navigation.py`、`tests/web_navigation.test.mjs`、`tests/web_actions.test.mjs`、`tests/web_engineering.test.mjs`、`tests/web_timeline.test.mjs`、`tests/web_composer.test.mjs`、`tests/web_drafts.test.mjs`、`tests/test_term_help.py`、`tests/web_term_help.test.mjs`、`tests/retrieval_status_ui.test.mjs` |
+| 实现 | `lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/response-ui.mjs`、`lodestar/web/static/model-settings.mjs`、`lodestar/web/static/index.html`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs` |
+| 回归 | `tests/test_web_navigation.py`、`tests/web_navigation.test.mjs`、`tests/web_actions.test.mjs`、`tests/web_response_ui.test.mjs`、`tests/web_message_view.test.mjs`、`tests/web_engineering.test.mjs`、`tests/web_timeline.test.mjs`、`tests/web_composer.test.mjs`、`tests/web_drafts.test.mjs`、`tests/test_term_help.py`、`tests/web_term_help.test.mjs`、`tests/retrieval_status_ui.test.mjs` |
 
 继续阅读：[工程文档](engineering-design.md)、[小 lolo](companion-design.md)。

@@ -156,6 +156,16 @@ class ModelHealthTests(unittest.TestCase):
         self.assertIsNone(state['recommended_model'])
         self.factory.assert_not_called()
 
+    def test_generic_diandian_404_leaves_the_next_request_available(self):
+        cfg=replace(self.cfg,llm_provider='diandian')
+        error={'status':'error','model_error':{'code':'http_error','http_status':404}}
+        legacy={'status':'error','config':json.dumps(snapshot(cfg)),'result':json.dumps(error)}
+        with self.app.workspace() as ws,ws.conn:
+            health.observe(ws.conn,cfg,error,None,10)
+            self.assertFalse(health.view(ws.conn,cfg,[cfg.model],last_run=legacy)['current_blocked'])
+            health.observe(ws.conn,cfg,{'status':'error','model_error':{'code':'model_unavailable','http_status':404}},None,20)
+            self.assertTrue(health.view(ws.conn,cfg,[cfg.model])['current_blocked'])
+
     def test_request_rejection_is_not_a_model_wide_quota_claim(self):
         self.record(self.cfg,'request_rejected')
         selection = self.app.state()['model_selection']

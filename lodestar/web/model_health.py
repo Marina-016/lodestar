@@ -36,9 +36,9 @@ def service_key(cfg):
 def request_key(cfg):
     values = snapshot(cfg)
     if cfg.llm_provider == 'diandian':
-        # Older observations omitted false and actually used upstream default ON.
-        # They cannot verify the corrected explicit-off payload.
-        values['thinking_payload_version'] = 2
+        # Older request-scoped blocks include unclassified 404s from this
+        # provider. Retain model-wide explicit quota and model errors.
+        values['thinking_payload_version'] = 3
     for key in ('model', 'profile', 'operation_budget'):
         values.pop(key)
     values['temperature'] = cfg.temperature
@@ -81,12 +81,21 @@ def restore(conn, cfg, model):
     record(conn, replace(cfg, model=model), 'unknown')
 
 
+def _request_rejected(cfg, diagnostic):
+    if diagnostic.get('code') != 'http_error':
+        return False
+    status = diagnostic.get('http_status')
+    # Identical DianDian requests have succeeded after a generic 404. Keep
+    # the failed run visible without disabling the model for later messages.
+    return status in (400, 422) or (status == 404 and cfg.llm_provider != 'diandian')
+
+
 def observe(conn, cfg, result, llm, started_at):
     diagnostic = result.get('model_error') or {}
     code = diagnostic.get('code')
     if code in {'quota_exhausted', 'model_unavailable'}:
         record(conn, cfg, code, observed_at=started_at)
-    elif code == 'http_error' and diagnostic.get('http_status') in (400,404,422):
+    elif _request_rejected(cfg, diagnostic):
         record(conn, cfg, 'request_rejected', observed_at=started_at)
     elif result.get('status') not in ('error','cancelled') and isinstance(
             getattr(llm, 'last_dialogue_observation', None), dict):
@@ -111,7 +120,7 @@ def view(conn, cfg, candidates, *, last_run=None, now=None):
         result = json.loads(last_run['result'])
         diagnostic = result.get('model_error') or {}
         legacy_rejected = (saved == snapshot(cfg) and last_run['status'] == 'error'
-            and diagnostic.get('code') == 'http_error' and diagnostic.get('http_status') in (400,404,422))
+            and _request_rejected(cfg, diagnostic))
     models, statuses, unavailable, successes = [], {}, [], []
     candidates = list(dict.fromkeys([*candidates, *by_model]))
     for model in candidates:

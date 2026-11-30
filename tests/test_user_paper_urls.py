@@ -25,6 +25,18 @@ class UserPaperURLTests(unittest.TestCase):
         self.assertEqual(result['papers'][0]['read_depth'],'full')
         self.assertEqual(result['candidates'][0]['read_depth'],'metadata')
 
+    def test_chinese_parentheses_preserve_the_complete_user_url(self):
+        url='https://arxiv.org/abs/2310.08560v2'
+        _,tool=self.read('读这篇论文（'+url+'）并讲讲方法。',url)
+        self.assertEqual(tool.call_args.args[2]['url'],url)
+
+    def test_continue_learning_block_is_a_reference_without_an_assistant_echo(self):
+        from lodestar.agent.paper_recommendations import user_papers
+        url='https://arxiv.org/abs/2310.08560'
+        reference='论文资料（用户明确引用；以下是元数据，不代表已经阅读全文）\n标题：样本论文\n链接：'+url
+        self.assertEqual(user_papers('这篇我刚开始学',reference)[0]['url'],url)
+        self.assertEqual(user_papers('这篇我刚开始学','粘贴的对话：\n'+reference),[])
+
     def test_official_pdf_link_normalizes_to_versioned_abstract_url(self):
         canonical='https://arxiv.org/abs/2310.08560v2'
         result,tool=self.read('读 https://arxiv.org/pdf/2310.08560v2.pdf',canonical)

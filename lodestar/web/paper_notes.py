@@ -15,13 +15,28 @@ CREATE TABLE IF NOT EXISTS paper_discussion_notes (
  user_quote TEXT NOT NULL, answer_quote TEXT NOT NULL, created_at TEXT NOT NULL,
  topic_root INTEGER, omit_blocks TEXT NOT NULL DEFAULT '[]',
  value_kind TEXT NOT NULL DEFAULT 'legacy', value_quote TEXT NOT NULL DEFAULT '',value_delta TEXT NOT NULL DEFAULT '',
- information_gain TEXT NOT NULL DEFAULT 'legacy',
+ information_gain TEXT NOT NULL DEFAULT 'legacy', summary TEXT NOT NULL DEFAULT '',
  UNIQUE(paper_id,assistant_message_id)
 );
 CREATE INDEX IF NOT EXISTS paper_discussion_order ON paper_discussion_notes(paper_id,assistant_message_id);
+CREATE TABLE IF NOT EXISTS paper_notebook_audits (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ run_id TEXT NOT NULL, packet TEXT NOT NULL, sources TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_notebook_edits (
+ paper_id INTEGER NOT NULL REFERENCES library_papers(id), topic_id INTEGER NOT NULL,
+ topic TEXT NOT NULL, body TEXT NOT NULL, source_ids TEXT NOT NULL,
+ last_message_id INTEGER NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY (paper_id,topic_id)
+);
 '''
 STATES = {'discussed':'已讨论', 'questioned':'待厘清', 'self_reported':'用户自述'}
 VALUE_KINDS={'mechanism','comparison','finding','boundary','correction','learning_gap'}
+EDIT_LIMIT=20000
+
+
+class NoteConflict(ValueError):
+    """告知用户笔记有新版本，同时让编辑器保留其草稿。"""
 
 
 def initialize(conn):
@@ -29,7 +44,8 @@ def initialize(conn):
     columns={r[1] for r in conn.execute('PRAGMA table_info(paper_discussion_notes)')}
     for name,definition in {'topic_root':'INTEGER','omit_blocks':"TEXT NOT NULL DEFAULT '[]'",
             'value_kind':"TEXT NOT NULL DEFAULT 'legacy'",'value_quote':"TEXT NOT NULL DEFAULT ''",
-            'value_delta':"TEXT NOT NULL DEFAULT ''",'information_gain':"TEXT NOT NULL DEFAULT 'legacy'"}.items():
+            'value_delta':"TEXT NOT NULL DEFAULT ''",'information_gain':"TEXT NOT NULL DEFAULT 'legacy'",
+            'summary':"TEXT NOT NULL DEFAULT ''",'paper_evidence':"TEXT NOT NULL DEFAULT '[]'"}.items():
         if name not in columns:conn.execute(f'ALTER TABLE paper_discussion_notes ADD COLUMN {name} {definition}')
     conn.execute('CREATE INDEX IF NOT EXISTS paper_note_topics ON paper_discussion_notes(paper_id,topic_root)')
 
@@ -41,8 +57,10 @@ def digest(value):
 
 def prepare(ws, item, result, assistant_id):
     """冻结本轮的论文候选与两条原始消息，不在回答完成后读取新会话焦点。"""
-    references=result.get('referenced_papers') or []
-    if not references and isinstance(result.get('paper_focus'),dict):references=[result['paper_focus']]
+    references=result.get('referenced_papers')
+    if references is None:
+        focus=result.get('paper_focus')
+        references=[focus] if isinstance(focus,dict) else []
     targets=[];seen=set()
     for source in references[:6]:
         if not isinstance(source,dict) or source.get('source_type')!='paper':continue
@@ -74,6 +92,36 @@ def _current(ws, packet):
     return user,answer
 
 
+# Keep code literal. Only paired bold markers used by the Markdown renderer
+# can be omitted from a model-selected excerpt.
+_QUOTE_MARKUP = re.compile(
+    r"^`{3,}[^\n]*\n.*?(?:^`{3,}[^\n]*|\Z)|^~{3,}[^\n]*\n.*?(?:^~{3,}[^\n]*|\Z)"
+    r"|`[^\n`]+`|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)", re.M | re.S)
+
+
+def _quote_anchor(text, quote):
+    if quote in text:
+        return quote
+    visible, offsets = [], []
+    cursor = 0
+    for token in _QUOTE_MARKUP.finditer(text):
+        if token[1] is None:
+            continue
+        visible.append(text[cursor:token.start()])
+        offsets.extend(range(cursor, token.start()))
+        visible.append(token[1])
+        offsets.extend(range(token.start(1), token.end(1)))
+        cursor = token.end()
+    if not visible:
+        return None
+    visible.append(text[cursor:])
+    offsets.extend(range(cursor,len(text)))
+    index = ''.join(visible).find(quote)
+    if index < 0:
+        return None
+    return text[offsets[index]:offsets[index+len(quote)-1]+1]
+
+
 def _body(note,answer):
     from lodestar.agent.exposure import discussion_blocks
     choices=note.get('block_ids')
@@ -82,7 +130,7 @@ def _body(note,answer):
     choices=list(dict.fromkeys(choices))
     if len(choices)>6:
         quote=note.get('value_quote')
-        anchors=[i for i in choices if isinstance(quote,str) and quote[:500] in blocks[i]['text']]
+        anchors=[i for i in choices if isinstance(quote,str) and quote.strip() and _quote_anchor(blocks[i]['text'],quote[:500]) is not None]
         if not anchors:return None
         choices=anchors[:1]
     text='\n\n'.join(blocks[i]['text'] for i in sorted(set(choices)))
@@ -105,6 +153,18 @@ def _combine(blocks, additions, omitted):
         key=_normalized(block['text'])
         if key and key not in seen:values.append(block);seen.add(key)
     return values
+
+
+def _study_text(blocks, summaries):
+    parts=[]
+    for ref in dict.fromkeys(block['ref'].split(':',1)[0] for block in blocks):
+        selected=[block for block in blocks if block['ref'].split(':',1)[0]==ref]
+        summary, expected=summaries.get(ref,('',0))
+        if summary and len(selected)==expected:
+            parts.append(summary)
+        else:
+            parts.extend(block['text'] for block in selected)
+    return '\n\n'.join(parts)
 
 
 def save_study(ws, packet, updates):
@@ -134,7 +194,47 @@ def save_study(ws, packet, updates):
     return saved
 
 
-def save(ws, packet, notes, *, preserve_reading=()):
+def _paper_evidence(note, target, summary, sources):
+    """Accept literal source excerpts. A model cannot supply a destination or an unobserved locator."""
+    valid=[]
+    entries=note.get('paper_evidence')
+    if not summary or not isinstance(entries,list):
+        return valid
+    for entry in entries[:3]:
+        if not isinstance(entry,dict):
+            continue
+        ref=entry.get('source_ref')
+        claim,quote=entry.get('claim'),entry.get('quote')
+        if (type(ref) is not int or not 0<=ref<len(sources)
+                or not isinstance(claim,str) or not 4<=len(claim)<=400 or claim not in summary
+                or not isinstance(quote,str) or not 15<=len(quote.strip())<=600):
+            continue
+        source=sources[ref]
+        try:
+            key,url=papers.identity(source['url'])
+            if key!=papers.identity(target['url'])[0]:
+                continue
+        except (KeyError,ValueError,TypeError):
+            continue
+        if source.get('read_depth') not in ('abstract','method','experiments','full','excerpt','section','body'):
+            continue
+        text=source['content'][:6000]
+        index=text.find(quote)
+        if index<0:
+            continue
+        location=entry.get('location')
+        neighborhood=text[max(0,index-180):index+len(quote)+120]
+        if (not isinstance(location,str) or not 2<=len(location)<=100 or location not in neighborhood
+                or not re.match(r'(?i)^(?:§|section\b|fig(?:ure)?\.?(?:\s|\d)|table\b|page\b|第|图|表)',location)):
+            location=''
+        item={'claim':claim,'quote':quote,'url':url,'location':location,
+              'read_depth':source.get('read_depth','')}
+        if item not in valid:
+            valid.append(item)
+    return valid
+
+
+def save(ws, packet, notes, *, preserve_reading=(), sources=()):
     """只接收获准论文与有界内容；来源摘录由宿主取自冻结的原始消息；重试不重复写，异步记录不覆盖人工修改。"""
     from lodestar.web import paper_hub
     current=_current(ws,packet)
@@ -172,7 +272,11 @@ def save(ws, packet, notes, *, preserve_reading=()):
         if body is None:continue
         if kind=='learning_gap':
             if quote not in user['content'] or not supported:continue
-        elif not body or quote not in body:continue
+        elif not body:
+            continue
+        else:
+            quote=_quote_anchor(body,quote)
+            if quote is None:continue
         old_id=note.get('existing_topic')
         frozen=next((n for n in target.get('notebook',[]) if type(old_id) is int and n['id']==old_id),None)
         old_paper=ws.conn.execute('SELECT id FROM library_papers WHERE paper_key=?',(papers.identity(target['url'])[0],)).fetchone()
@@ -189,37 +293,44 @@ def save(ws, packet, notes, *, preserve_reading=()):
         if kind=='learning_gap' and (not previous or user_state=='discussed' or user_state==previous['user_state'] or body or omitted):continue
         from lodestar.agent.exposure import discussion_blocks
         additions=[{'ref':'new:'+str(b['id']),'text':b['text']} for b in discussion_blocks(body)]
-        old_text=_normalized(previous['note'] if previous else '\n'.join(n['note'] for n in current_notes))
+        compared=[previous] if previous else current_notes
+        old_text=_normalized('\n'.join(b['text'] for n in compared for b in n['blocks']))
         novel=any(_normalized(b['text']) not in old_text for b in additions)
         if kind!='learning_gap' and not novel:continue
-        if gain=='new_information' and _normalized(quote) in old_text:continue
+        if gain=='new_information' and any(_quote_anchor(old_text, candidate) is not None
+                                           for candidate in {_normalized(quote),_normalized(note['value_quote'][:500])}):continue
         combined=_combine(previous['blocks'] if previous else [],additions,set(omitted))
         if len(combined)>8 or len('\n\n'.join(b['text'] for b in combined))>6000:continue
         if previous is None and any(_normalized(note['topic'])==_normalized(n['topic']) for n in current_notes):continue
         topics=note.get('topics',[])
         if not isinstance(topics,list) or len(topics)>30 or any(not isinstance(t,str) or not 1<=len(t.strip())<=80 for t in topics):continue
+        summary=note.get('summary','')
+        if not body or not isinstance(summary,str) or len(summary)>1200:summary=''
         paper_id=paper_hub.remember(ws,target,kind='message',ref=answer['id'],item_id=packet['item_id'],
                                     message_id=answer['id'],project_id=packet['project_id'],label='论文讨论')
         row=ws.conn.execute('''INSERT OR IGNORE INTO paper_discussion_notes
             (paper_id,item_id,project_id,user_message_id,assistant_message_id,user_digest,answer_digest,
-             topic,topics,note,user_state,user_quote,answer_quote,created_at,topic_root,omit_blocks,value_kind,value_quote,value_delta,information_gain)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+             topic,topics,note,user_state,user_quote,answer_quote,created_at,topic_root,omit_blocks,value_kind,value_quote,value_delta,information_gain,summary,paper_evidence)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (paper_id,packet['item_id'],packet['project_id'],user['id'],answer['id'],packet['user_digest'],packet['answer_digest'],
              note['topic'].strip(),json.dumps(list(dict.fromkeys(t.strip() for t in topics))[:6],ensure_ascii=False),
              body,user_state,state_quote[:180] if supported and note['user_state']!='discussed' else '',
              body[:800],papers._now(),previous['id'] if previous else None,
-             json.dumps(omitted),kind,quote,delta.strip(),gain))
+             json.dumps(omitted),kind,quote,delta.strip(),gain,summary.strip(),
+             json.dumps(_paper_evidence(note,target,summary,sources),ensure_ascii=False)))
         if row.rowcount!=1:continue
         saved.append({'id':row.lastrowid,'paper_id':paper_id,'topic':note['topic'].strip(),
             'topic_id':previous['id'] if previous else row.lastrowid,'action':'updated' if previous else 'created'})
         state=ws.conn.execute('SELECT * FROM paper_study_state WHERE paper_id=?',(paper_id,)).fetchone()
         if paper_id not in preserve_reading and state['status'] in ('inbox','later') and state['revision']==target['study_revision']:
-            paper_hub.update(ws,{'id':paper_id,'revision':state['revision'],'status':'reading'},source='discussion')
+            paper_hub.update(ws,{'id':paper_id,'revision':state['revision'],'status':'reading'},
+                source='discussion:'+str(answer['id']))
     return saved
 
 
-def catalog(ws, paper_id, *, before=None, item=None, limit=12, truncate=True):
-    if type(paper_id) is not int or not 1<=limit<=20 or (before is not None and (type(before) is not int or before<1)):
+def catalog(ws, paper_id, *, before=None, item=None, limit=12, truncate=True, topic_id=None, user_state=None):
+    if type(paper_id) is not int or not 1<=limit<=20 or any(
+            v is not None and (type(v) is not int or v<1) for v in (before,topic_id)):
         raise ValueError('论文笔记范围无效')
     ws.conn.create_function('paper_note_digest',1,digest,deterministic=True)
     joins=''' FROM paper_discussion_notes n JOIN web_items i ON i.id=n.item_id
@@ -230,35 +341,113 @@ def catalog(ws, paper_id, *, before=None, item=None, limit=12, truncate=True):
         AND coalesce(a.kind,'') NOT IN ('superseded','error','cancelled')
         AND n.user_digest=paper_note_digest(u.content) AND n.answer_digest=paper_note_digest(a.content)"""
     args=[paper_id]
+    if topic_id is not None:
+        where+=' AND coalesce(n.topic_root,n.id)=?'
+        args.append(topic_id)
     if item is not None:
         where+=' AND u.id>i.context_after AND a.id>i.context_after AND (n.project_id IS NULL OR n.item_id=? OR n.project_id=?)'
         args.extend([item['id'],item['project_id']])
     rows=ws.conn.execute('SELECT n.*,a.created_at AS discussed_at'+joins+' WHERE '+where+' ORDER BY n.assistant_message_id,n.id',args).fetchall()
     from lodestar.agent.exposure import discussion_blocks
     groups={}
+    summaries={}
+    evidence_by_revision={}
     for row in rows:
         root=row['topic_root'] or row['id'];old=groups.get(root)
         additions=[{'ref':str(row['id'])+':'+str(b['id']),'text':b['text']} for b in discussion_blocks(row['note'])]
+        summaries[str(row['id'])]=(row['summary'],len(additions))
+        evidence_by_revision[row['id']]=json.loads(row['paper_evidence'])
         blocks=_combine(old['blocks'] if old else [],additions,set(json.loads(row['omit_blocks'])))
         state=row['user_state']
         if old and old['user_state']=='questioned' and state=='discussed':state='questioned'
         user_quote=row['user_quote'] if row['user_state']!='discussed' else ''
         if not user_quote and old and state==old['user_state']:user_quote=old['user_quote']
         sources=[*(old['source_messages'] if old else []),{'item_id':row['item_id'],'message_id':row['assistant_message_id']}]
+        source_ids=[*(old['source_ids'] if old else []),row['id']]
         topics=list(dict.fromkeys([*json.loads(row['topics']),*(old['topics'] if old else [])]))[:6]
         groups[root]={**dict(row),'id':root,'revision_id':row['id'],'topic_root':root,'topics':topics,
-            'blocks':blocks,'note':'\n\n'.join(b['text'] for b in blocks),'user_state':state,
-            'user_quote':user_quote,'source_messages':sources,'source_count':len(sources)}
+            'blocks':blocks,'note':_study_text(blocks,summaries),'user_state':state,
+            'user_quote':user_quote,'source_messages':sources,'source_count':len(sources),'source_ids':source_ids}
+    edits=ws.conn.execute('SELECT * FROM paper_notebook_edits WHERE paper_id=?', (paper_id,)).fetchall()
+    for edit in edits:
+        root=edit['topic_id']
+        if topic_id is not None and root!=topic_id:continue
+        base=set(json.loads(edit['source_ids']))
+        current=groups.get(root)
+        if item is not None and (current is None or not base.issubset(current['source_ids'])):
+            continue
+        if current is None:
+            current={'id':root,'revision_id':None,'topic':edit['topic'],'topics':[],'source_ids':[],
+                'source_messages':[],'source_count':0,'blocks':[],'user_state':'','user_quote':'',
+                'assistant_message_id':edit['last_message_id'],'discussed_at':None}
+            groups[root]=current
+        added=[b for b in current['blocks'] if int(b['ref'].split(':',1)[0]) not in base]
+        extra=_study_text(added,summaries)
+        current['note']=edit['body']+('\n\n### 后续讨论\n\n'+extra if extra else '')
+        current['edit_revision']=edit['revision']
+        current['edit_updated_at']=edit['updated_at']
     ordered=sorted(groups.values(),key=lambda n:n['assistant_message_id'],reverse=True)
+    if user_state:
+        ordered=[note for note in ordered if note['user_state']==user_state]
     total=len(ordered)
     if before is not None:ordered=[n for n in ordered if n['assistant_message_id']<before]
     values=ordered[:limit]
     for value in values:
+        seen=set()
+        value['paper_evidence']=[]
+        for revision in reversed(value['source_ids']):
+            for entry in evidence_by_revision.get(revision,[]):
+                key=(entry['claim'],entry['quote'])
+                if key in seen or entry['claim'] not in value['note'] or len(value['paper_evidence'])>=6:
+                    continue
+                value['paper_evidence'].append(entry)
+                seen.add(key)
+        if item is None:
+            value['edit_version']=digest(json.dumps([
+                value['topic'],value['note'],value['source_ids'],value.get('edit_revision',0)
+            ],ensure_ascii=False))
         value['source_messages']=value['source_messages'][-20:]
-        if truncate:value.pop('blocks',None)
+        if truncate:
+            value.pop('blocks',None)
+            value.pop('source_ids',None)
+        value.pop('edit_revision',None)
         if item is not None and truncate and len(value['note'])>2400:value.update(note=value['note'][:2400],note_truncated=True)
         if item is not None and truncate:
             for field in ('answer_quote','user_digest','answer_digest','value_quote','value_delta','omit_blocks','information_gain'):
                 value.pop(field,None)
     return {'notes':values,'total':total,'next_before':values[-1]['assistant_message_id'] if len(ordered)>limit else None,
             'latest_state':values[0]['user_state'] if values else None}
+
+
+def topic(ws, paper_id, topic_id, *, truncate=True):
+    if type(topic_id) is not int or topic_id<1:
+        raise ValueError('论文主题无效')
+    notes=catalog(ws,paper_id,topic_id=topic_id,limit=1,truncate=truncate)['notes']
+    if not notes:
+        raise LookupError('找不到该学习主题')
+    return notes[0]
+
+
+def edit(ws, data):
+    paper_id,topic_id=data.get('paper_id'),data.get('topic_id')
+    body,version=data.get('body'),data.get('version')
+    if (not isinstance(body,str) or not 1<=len(body.strip())<=EDIT_LIMIT or
+            not isinstance(version,str) or not re.fullmatch(r'[0-9a-f]{64}',version)):
+        raise ValueError('笔记正文或版本无效')
+    body=body.strip()
+    current=topic(ws,paper_id,topic_id,truncate=False)
+    if current['edit_version']!=version:
+        raise NoteConflict('笔记已有新版本。本次草稿仍在，可以复制后重新打开最新笔记。')
+    if current['note']==body:
+        return topic(ws,paper_id,topic_id)
+    previous=ws.conn.execute("""SELECT source_ids FROM paper_notebook_edits WHERE paper_id=? AND topic_id=?""",
+                             (paper_id,topic_id)).fetchone()
+    covered=set(current['source_ids'])
+    if previous:
+        covered.update(json.loads(previous[0]))
+    ws.conn.execute("""INSERT INTO paper_notebook_edits
+          (paper_id,topic_id,topic,body,source_ids,last_message_id,revision,updated_at) VALUES(?,?,?,?,?,?,1,?)
+          ON CONFLICT(paper_id,topic_id) DO UPDATE SET topic=excluded.topic,body=excluded.body,source_ids=excluded.source_ids,
+          last_message_id=excluded.last_message_id,revision=paper_notebook_edits.revision+1,updated_at=excluded.updated_at""",
+          (paper_id,topic_id,current['topic'],body,json.dumps(sorted(covered)),current['assistant_message_id'],papers._now()))
+    return topic(ws,paper_id,topic_id)

@@ -59,6 +59,7 @@ ASSETS = (
     '/navigation.mjs',
     '/retrieval-status.mjs',
     '/paper-study.mjs',
+    '/paper-note-editor.mjs',
     '/paper-detail.mjs',
     '/quote.mjs',
     '/response-ui.mjs',
@@ -186,10 +187,19 @@ def get(handler, path, query):
                 return handler.respond(conversation_search.context(ws,query.get('item',['main'])[0],int(query.get('message',['0'])[0])))
             return handler.respond(conversation_search.search(ws,query=query.get('query',[''])[0],project_id=query.get('project',[None])[0],
                 item_id=query.get('item',[''])[0],role=query.get('role',[''])[0],days=query.get('days',[''])[0],page=int(query.get('page',['1'])[0])))
+    if path == '/api/paper-notebook-status':
+        from lodestar.web.chat_runs import notebook_status
+        ids=[int(value) for value in query.get('messages',[''])[0].split(',') if value]
+        if not 1<=len(ids)<=12 or any(value<1 for value in ids):
+            raise ValueError('消息范围无效')
+        with app.lock, app.workspace() as ws:
+            return handler.respond(notebook_status(app,ws,app.item(ws,query.get('item',['main'])[0]),ids))
     if path == '/api/paper-discussions':
         from lodestar.web import paper_notes, paper_hub
         with app.lock,app.workspace() as ws:
             paper_id=int(query.get('paper',['0'])[0])
+            if query.get('topic'):
+                return handler.respond(paper_notes.topic(ws,paper_id,int(query['topic'][0])))
             paper_hub.detail(ws,paper_id)
             return handler.respond(paper_notes.catalog(ws,paper_id,before=int(query['before'][0]) if query.get('before') else None))
     if path == '/api/papers':
@@ -197,9 +207,11 @@ def get(handler, path, query):
         with app.lock,app.workspace() as ws,ws.conn:
             paper_hub.sync(ws)
             if query.get('id'):
-                return handler.respond(paper_hub.detail(ws,int(query['id'][0]),int(query['project'][0]) if query.get('project') else None))
+                return handler.respond(paper_hub.detail(ws,int(query['id'][0]),int(query['project'][0]) if query.get('project') else None,
+                    topic_id=int(query['topic'][0]) if query.get('topic') else None))
             return handler.respond(paper_hub.catalog(ws,query=query.get('query',[''])[0],status=query.get('status',[''])[0],mastery=query.get('mastery',[''])[0],
-                project_id=query.get('project',[None])[0],page=int(query.get('page',['1'])[0])))
+                project_id=query.get('project',[None])[0],page=int(query.get('page',['1'])[0]),learned_only=True,
+                sort=query.get('sort',['study'])[0],questioned=query.get('questioned',[''])[0]=='1'))
     if path in ('/api/history','/api/history-message'):
         from lodestar.web import history
         with app.workspace() as ws,ws.conn:
@@ -387,6 +399,19 @@ def post(handler, path, data):
         from lodestar.web import paper_hub
         with app.lock,app.workspace() as ws,ws.conn:
             return handler.respond(paper_hub.update(ws,data))
+    if path == '/api/paper-notebook-retry':
+        from lodestar.web.chat_runs import retry_notebook
+        return handler.respond(retry_notebook(app,data.get('item','main'),data.get('message_id')),202)
+    if path == '/api/paper-discussions':
+        from lodestar.web import paper_notes
+        try:
+            with app.lock,app.workspace() as ws,ws.conn:
+                if app.closing:raise Conflict('服务正在关闭')
+                ws.conn.execute('BEGIN IMMEDIATE')
+                result=paper_notes.edit(ws,data)
+        except paper_notes.NoteConflict as exc:
+            return handler.respond({'error':str(exc)},409)
+        return handler.respond(result)
     if path == '/api/paper-library':
         return handler.respond(app.paper_library(data))
     item_id = data.get('item','main')

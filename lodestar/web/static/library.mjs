@@ -1,9 +1,10 @@
 import { escape as esc, safeUrl } from './markdown.mjs';
-import { scopes, noteRow, noteDetail, paperRow, paperDetail, projectRow, projectDetail, stamp } from './library-views.mjs';
+import { scopes, noteRow, noteDetail, paperList, paperDetail, projectRow, projectDetail, stamp } from './library-views.mjs';
 import {mountDiagrams} from './diagrams.mjs';
-import {selectPaperTab,paperViewState,restorePaperView,openStudyEditor,paperTabKey} from './paper-detail.mjs';
+import {selectPaperTab,paperViewState,restorePaperView,paperTabKey,paperCitation} from './paper-detail.mjs';
+import {editInlineNote,readPaperDraft} from './paper-note-editor.mjs';
 import { initializeNavigation, showFormError, clearFormError, revealDetail, hideDetail } from './navigation.mjs';
-import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML} from './paper-study.mjs';
+import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML, paperEvidenceHTML} from './paper-study.mjs';
 if(location.pathname==='/memory' && ['papers','learning'].includes(new URLSearchParams(location.search).get('tab')))history.replaceState(null,'','/papers'+location.search);
 initializeNavigation();
 const $ = s => document.querySelector(s);
@@ -12,6 +13,7 @@ const isProjects = location.pathname === '/projects';
 const isPaperPage = location.pathname === '/papers';
 if(isPaperPage)$('.library-scroll').classList.add('paper-library');
 const params = new URLSearchParams(location.search);
+let questionedOnly=params.get('review')==='1';
 let library, records = [], selected = null, detail = null, memoryHistory = null;
 let mode = isPaperPage && !['learning'].includes(params.get('tab')) ? 'papers' : !isProjects && ['papers','personal','project','task','learning'].includes(params.get('tab')) ? params.get('tab') : '', page = 1, total = 0, epoch = 0, timer, editing = null, learningEditing = null, paperEditing = null, pending = false;
 let contextItem = params.get('item');
@@ -35,10 +37,11 @@ const taskName = () => library.items.find(t=>t.id===contextItem)?.name || '主�
 function options(rows, id, name='name') { return rows.map(r=>`<option value="${esc(String(r.id))}"${r.id===id ? ' selected' : ''}>${esc(r[name])}</option>`).join(''); }
 function empty(title, text) { return `<div class="library-empty"><strong>${esc(title)}</strong>${esc(text)}</div>`; }
 function renderRows() {
-  $('#entry-list').innerHTML = records.length ? records.map(r=> isProjects ? projectRow(r,selected) : mode==='papers' ? paperRow(r,selected) : mode==='learning' ?
+  const showPapers = !isProjects && mode==='papers' && records.length;
+  $('#entry-list').innerHTML = showPapers ? paperList(records,selected) : records.length ? records.map(r=> isProjects ? projectRow(r,selected) : mode==='learning' ?
     `<button class="library-row ${selected===r.technology+'|'+r.method ? 'selected' : ''}" data-learning-index="${records.indexOf(r)}"><strong>${esc(r.technology)}</strong><span class="row-text">${esc(r.method || '未指定具体方法')}</span><span class="paper-tags"><i>${esc(r.technology)}</i>${r.method?`<i>${esc(r.method)}</i>`:''}</span><span class="row-meta">${Number(r.event_count)} 条学习记录 · ${Number(r.paper_count||0)} 篇来源论文 · ${esc(evidenceLevels[r.mastery] || '尚无掌握验证')}</span></button>` : noteRow(r,selected)).join('') :
     isProjects ? empty('让研究有一个项目落点','从 GitHub 导入真实工作区，或先记录一个项目的目标与约束。') :
-    mode==='papers' ? empty('还没有匹配的论文','可以更换筛选，或添加一篇论文。对话引用与学习记录的来源会自动汇集到这里。') :
+    mode==='papers' ? empty('还没有匹配的论文','列表显示有学习记录的论文。可以更换筛选条件，或开始学习一篇论文。') :
     mode==='learning' ? empty('还没有匹配的学习证据','从对话中记录你讨论、尝试过的方法。助手读过论文不等于你已掌握。') :
     empty('没有匹配的记忆','添加希望长期沿用的偏好、项目事实或任务备注，也可以更换筛选条件。');
   for(const row of document.querySelectorAll('.library-row')) row.setAttribute('aria-pressed',String(row.classList.contains('selected')));
@@ -46,7 +49,10 @@ function renderRows() {
 }
 function tabs(counts={}) {
   if (isProjects) return;
-  $('#library-tabs').innerHTML = (isPaperPage || ['papers','learning'].includes(mode) ? [['papers','论文'],['learning','知识与方法']] : [['','全部'],['personal','个人'],['project','项目'],['task','任务']]).map(([key,label])=>`<button data-mode="${key}" aria-pressed="${mode===key}">${label}${counts[key] ? ' · '+counts[key] : ''}</button>`).join('');
+  const research=isPaperPage || ['papers','learning'].includes(mode);
+  const tabs=$('#library-tabs');
+  tabs.setAttribute('aria-label',research?'论文与知识':'记忆分类');
+  tabs.innerHTML = (research ? [['papers','论文'],['learning','知识与方法']] : [['','全部'],['personal','个人'],['project','项目'],['task','任务']]).map(([key,label])=>`<button data-mode="${key}" aria-pressed="${mode===key}">${label}${counts[key] ? ' · '+counts[key] : ''}</button>`).join('');
 }
 async function refreshLibrary() {
   library = await api('/api/library');
@@ -60,6 +66,7 @@ async function refreshLibrary() {
   $('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
   const project = $('#project-filter').value || params.get('project') || '';
   $('#project-filter').innerHTML = '<option value="">所有项目</option>'+options(library.projects,Number(project));
+  if(mode==='papers') updatePaperFilters();
 }
 async function load() {
   const version = ++epoch;
@@ -71,13 +78,14 @@ async function load() {
         && (p.name+' '+(p.description||'')+' '+(p.repository?.repository||'')).toLocaleLowerCase().includes(q));
       total=records.length; $('#list-summary').textContent=total+' 个项目';
     } else if (mode==='papers') {
-      const query = new URLSearchParams({query:$('#library-search').value,status:$('#status-filter').value,page:String(page)});
+      const query = new URLSearchParams({query:$('#library-search').value,status:$('#status-filter').value,page:String(page),sort:$('#paper-sort').value});
       if ($('#project-filter').value) query.set('project',$('#project-filter').value);
       if($('#mastery-filter').value) query.set('mastery',$('#mastery-filter').value);
+      if(questionedOnly)query.set('questioned','1');
       const result = await api('/api/papers?'+query);
       if (version!==epoch) return;
       records=result.papers; total=result.total;
-      $('#list-summary').textContent=`${total} 篇论文`;
+      $('#list-summary').textContent=`${total} 篇${questionedOnly?'有待厘清主题的':''}论文`;
     } else if (mode==='learning') {
       const result = await api('/api/learning-library?query='+encodeURIComponent($('#library-search').value));
       if (version!==epoch) return;
@@ -94,7 +102,7 @@ async function load() {
     renderRows();
   } catch(error) { if(version===epoch) { $('#list-summary').textContent='读取失败'; notice(error.message); } }
 }
-function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);url.searchParams.delete('paper');history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
+function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);url.searchParams.delete('paper');url.searchParams.delete('topic');history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
 async function openProject(id) {
   selected=Number(id); renderRows();
   const expected=selected;
@@ -116,22 +124,99 @@ async function openNote(id) {
     $('#entry-detail').innerHTML=noteDetail(detail,result); revealDetail();
   } catch(error) { if(selected===id) notice(error.message); }
 }
+function syncStudySave(form){
+  if(!form)return;
+  const changed=[...form.querySelectorAll('select')].some(field=>!field.selectedOptions[0]?.defaultSelected);
+  form.querySelector('[type=submit]').disabled=!changed;
+}
 function renderPaper(value,view){
   $('#entry-detail').innerHTML=paperDetail(value);restorePaperView($('#entry-detail'),view);
-  mountDiagrams($('#entry-detail'));revealDetail();
+  markPaperDrafts(value.paper.id);syncStudySave($('#paper-study-form'));mountDiagrams($('#entry-detail'));revealDetail();
   if(view?.paperId===String(value.paper.id)&&Number.isFinite(view.scrollTop))$('.library-scroll').scrollTop=view.scrollTop;
 }
+function markPaperDrafts(id){
+  for(const button of $('#entry-detail').querySelectorAll('[data-edit-paper-note]')){
+    if(readPaperDraft(id,button.dataset.editPaperNote))button.textContent='继续编辑';
+  }
+}
 function showingPaper(id){return mode==='papers'&&selected===id&&$('.library-scroll').classList.contains('detail-visible');}
-async function openPaper(id,view=paperViewState($('#entry-detail'))) {
+async function openPaperNote(button) {
+  const paperId=selected, target=button.dataset.editPaperNote;
+  if(!showingPaper(paperId))return;
+  if(target==='personal'){
+    selectPaperTab($('#entry-detail'),'notes');
+    const section=$('.paper-personal-note');
+    const trigger=section.querySelector('[data-edit-paper-note]');
+    const host=section.querySelector('[data-note-content]');
+    if(host.classList.contains('paper-note-editing')){
+      host.querySelector('[contenteditable="true"]')?.focus();
+      return;
+    }
+    editInlineNote(host,trigger,detail.paper.study.note,async body=>{
+      if(pending)throw new Error('正在保存其他修改，请稍后重试');
+      pending=true;
+      try{
+        const result=await api('/api/paper-study',{id:paperId,revision:detail.paper.study.revision,note:body});
+        const study=result.paper.study;
+        if(showingPaper(paperId)){
+          detail.paper.study=study;
+          trigger.textContent=study.note ? '编辑笔记' : '写笔记';
+          toast('笔记已保存');
+        }
+        return study.note;
+      }finally{pending=false;}
+    },mountDiagrams,{paper:paperId,topic:target});
+    host.scrollIntoView({block:'nearest'});
+    return;
+  }
+  const topicId=Number(target);
+  button.disabled=true;
+  try {
+    const note=await api('/api/paper-discussions?'+new URLSearchParams({paper:String(paperId),topic:String(topicId)}));
+    if(!showingPaper(paperId)||!button.isConnected)return;
+    const host=button.closest('.paper-discussion').querySelector('[data-note-content]');
+    editInlineNote(host,button,note.note,async body=>{
+      if(pending)throw new Error('正在保存其他修改，请稍后重试');
+      pending=true;
+      try{
+        const saved=await api('/api/paper-discussions',{paper_id:paperId,topic_id:topicId,version:note.edit_version,body});
+        if(showingPaper(paperId)){
+          detail.discussions.notes=detail.discussions.notes.map(old=>old.id===saved.id ? saved : old);
+          const evidence=button.closest('.paper-discussion')?.querySelector('.paper-note-evidence');
+          if(evidence)evidence.innerHTML=paperEvidenceHTML(saved);
+          toast('笔记已保存');
+        }
+        return saved.note;
+      }finally{pending=false;}
+    },mountDiagrams,{paper:paperId,topic:target});
+  } catch(exc) { if(showingPaper(paperId))notice(exc.message); }
+  finally { button.disabled=false; }
+}
+async function openPaper(id,view=paperViewState($('#entry-detail')),topicId=null) {
   selected=Number(id); detail=records.find(p=>p.id===selected); renderRows();
   const expected=selected;
   try {
     const project=$('#project-filter').value;
-    const result=await api('/api/papers?id='+selected+(project ? '&project='+encodeURIComponent(project) : ''));
+    const query=new URLSearchParams({id:String(selected)});
+    if(project)query.set('project',project);
+    if(Number.isSafeInteger(topicId)&&topicId>0)query.set('topic',String(topicId));
+    const result=await api('/api/papers?'+query);
     if(selected!==expected) return;
     detail=result;
     renderPaper(result,view);
-    if(isPaperPage){const url=new URL(location.href);url.searchParams.set('paper',String(selected));history.replaceState(null,'',url);}
+    const topic=topicId&&document.getElementById('paper-note-'+topicId);
+    if(topic){
+      selectPaperTab($('#entry-detail'),'notes');
+      topic.open=true;
+      topic.scrollIntoView({block:'nearest'});
+      topic.querySelector('summary')?.focus({preventScroll:true});
+    }
+    if(isPaperPage){
+      const url=new URL(location.href);
+      url.searchParams.set('paper',String(selected));
+      if(topic)url.searchParams.set('topic',String(topicId));else url.searchParams.delete('topic');
+      history.replaceState(null,'',url);
+    }
   } catch(error) { if(selected===expected) notice(error.message); }
 }
 function openLearning(index) {
@@ -245,10 +330,10 @@ $('#paper-editor-form').onsubmit=e=>save($('#paper-editor-form'),e,async()=>{
 $('#entry-detail').onclick=async event=>{
   const button=event.target.closest('button'); if(!button || pending) return;
   if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
-  if(button.hasAttribute('data-open-study'))return openStudyEditor($('#entry-detail'));
+  if(button.dataset.editPaperNote)return openPaperNote(button);
   if(button.dataset.discussionBefore){
     const paper=selected,cursor=button.dataset.discussionBefore;button.disabled=true;
-    try{const packet=await api('/api/paper-discussions?paper='+paper+'&before='+cursor);if(selected!==paper||!button.isConnected)return;button.insertAdjacentHTML('beforebegin',discussionNotesHTML(packet));button.remove();mountDiagrams($('#paper-discussions'));}
+    try{const packet=await api('/api/paper-discussions?paper='+paper+'&before='+cursor);if(selected!==paper||!button.isConnected)return;packet.notes=packet.notes.filter(note=>!document.getElementById('paper-note-'+note.id));button.insertAdjacentHTML('beforebegin',discussionNotesHTML(packet));button.remove();markPaperDrafts(paper);mountDiagrams($('#paper-discussions'));}
     catch(error){notice(error.message);button.disabled=false;}return;
   }
   const action=button.dataset.action;
@@ -257,13 +342,6 @@ $('#entry-detail').onclick=async event=>{
   if(action==='edit-project') return editProject(detail);
   if(action==='edit-paper') return editPaper(detail);
   if(action==='use-paper') return location.assign('/?item='+encodeURIComponent(contextItem)+'&paper='+encodeURIComponent(detail.paper.id));
-  if(action==='study-later') {
-    const value=detail,id=selected;pending=true;button.disabled=true;button.textContent='正在保存…';
-    try {await api('/api/paper-study',{id,revision:value.paper.study.revision,status:'later',mastery:value.paper.study.mastery,note:value.paper.study.note});await load();if(showingPaper(id))await openPaper(id);toast('已加入待学');}
-    catch(error){notice(error.message);}
-    finally{pending=false;if(button.isConnected){button.disabled=false;button.textContent=originalLabel;}}
-    return;
-  }
   if(action==='project-files') return openFiles();
   if(action==='vault-notes') return openVault();
   if(button.dataset.correct) {
@@ -295,6 +373,8 @@ $('#entry-detail').onclick=async event=>{
     } else if(action==='bind-project') {
       await api('/api/item',{item:contextItem,project_id:detail.id});
       notice('已将 '+taskName()+' 绑定到 '+detail.name+'；没有自动发送消息。');
+    } else if(action==='copy-paper-citation') {
+      await navigator.clipboard.writeText(paperCitation(detail.paper)); toast('已复制引用');
     } else if(action==='copy-path') {
       await navigator.clipboard.writeText(detail.workspace.path); toast('已复制工作区路径');
     } else if(action==='refresh-project') await openProject(detail.id);
@@ -313,7 +393,7 @@ $('#entry-list').onclick=event=>{
   const button=event.target.closest('button'); if(!button) return;
   if(button.dataset.project) openProject(button.dataset.project);
   else if(button.dataset.entry) openNote(button.dataset.entry);
-  else if(button.dataset.paper) openPaper(button.dataset.paper);
+  else if(button.dataset.paper) openPaper(button.dataset.paper,undefined,Number(button.dataset.topic)||null);
   else if(button.dataset.learningIndex!==undefined) openLearning(button.dataset.learningIndex);
 };
 $('#pagination').onclick=event=>{ const button=event.target.closest('[data-page]'); if(button) { page=Number(button.dataset.page); clearDetail(); load(); } };
@@ -327,8 +407,13 @@ $('#library-tabs').onclick=event=>{
   load();
 };
 let searchTimer;
-$('#library-search').oninput=()=>{ clearTimeout(searchTimer); searchTimer=setTimeout(()=>{ page=1; clearDetail(); load(); },250); };
-for(const selector of ['#status-filter','#project-filter']) $(selector).onchange=()=>{ page=1; clearDetail(); load(); };
+function refreshResults() {
+  clearTimeout(searchTimer);
+  if(mode==='papers') updatePaperFilters();
+  page=1; clearDetail(); load();
+}
+$('#library-search').oninput=()=>{ clearTimeout(searchTimer); searchTimer=setTimeout(refreshResults,250); };
+for(const selector of ['#status-filter','#project-filter','#mastery-filter','#paper-sort']) $(selector).onchange=refreshResults;
 $('#entry-scope').onchange=owners;
 $('#add-entry').onclick=()=> isProjects ? editProject() : mode==='papers' ? editPaper() : editNote();
 $('#import-project').onclick=()=>{ $('#import-form').reset(); $('#import-dialog').showModal(); $('#repository-url').focus(); };
@@ -346,19 +431,74 @@ document.addEventListener('keydown',e=>{
   }
 });
 window.addEventListener('resize',()=>{ if(innerWidth>760) closeNav(); });
-const masteryFilter=document.createElement('select');
-masteryFilter.id='mastery-filter';masteryFilter.setAttribute('aria-label','按掌握自评筛选');
-masteryFilter.innerHTML='<option value="">所有掌握程度</option>'+stateOptions(masteryStates,'');
-masteryFilter.hidden=true;$('#status-filter').after(masteryFilter);
-masteryFilter.onchange=()=>{page=1;clearDetail();load();};
+$('#mastery-filter').innerHTML='<option value="">所有掌握程度</option>'+stateOptions(masteryStates,'');
+const paperQuick=$('#paper-quick-filters'), filterPanel=$('#paper-filter-panel'), filterToggle=$('#paper-filter-toggle');
+function showPaperFilters(open) {
+  filterPanel.hidden=!open;
+  filterToggle.setAttribute('aria-expanded',String(open));
+}
+function updatePaperFilters() {
+  const status=$('#status-filter').value;
+  for(const button of paperQuick.querySelectorAll('[data-paper-status]')){
+    const active=button.dataset.paperStatus===status && (status!==''||!questionedOnly);
+    button.setAttribute('aria-pressed',String(active));
+  }
+  $('[data-paper-questioned]').setAttribute('aria-pressed',String(questionedOnly));
+  const count=Number(Boolean($('#project-filter').value))+Number(Boolean($('#mastery-filter').value))
+    +Number(!['','reading','read'].includes(status));
+  $('#paper-filter-count').hidden=!count;
+  $('#paper-filter-count').textContent=count;
+  $('#paper-filter-reset').disabled=!(count||status||questionedOnly);
+}
+function setQuestioned(value){
+  questionedOnly=value;
+  const url=new URL(location.href);
+  if(value)url.searchParams.set('review','1');else url.searchParams.delete('review');
+  history.replaceState(null,'',url);
+}
+paperQuick.onclick=event=>{
+  const button=event.target.closest('[data-paper-status],[data-paper-questioned]');
+  if(!button)return;
+  if(button.hasAttribute('data-paper-questioned'))setQuestioned(!questionedOnly);
+  else{
+    $('#status-filter').value=button.dataset.paperStatus;
+    if(!button.dataset.paperStatus)setQuestioned(false);
+  }
+  refreshResults();
+};
+filterToggle.onclick=()=>showPaperFilters(filterPanel.hidden);
+$('#paper-filter-reset').onclick=()=>{
+  for(const selector of ['#status-filter','#project-filter','#mastery-filter']) $(selector).value='';
+  setQuestioned(false);refreshResults();
+};
+$('#entry-detail').addEventListener('change',event=>syncStudySave(event.target.closest('#paper-study-form')));
 $('#entry-detail').addEventListener('submit',async e=>{
- if(e.target.id!=='paper-study-form')return;e.preventDefault();if(pending)return;
- const value=detail, id=selected,form=e.target,button=form.querySelector('button');
- const data={id,revision:value.paper.study.revision,status:$('#study-status').value,mastery:$('#study-mastery').value,note:$('#study-note').value};
- pending=true;const controls=[...form.querySelectorAll('input,select,textarea,button')];controls.forEach(e=>e.disabled=true);$('#study-feedback').textContent='正在保存…';
- try{await api('/api/paper-study',data);await load();if(showingPaper(id)){const view=paperViewState($('#entry-detail'));view.drafts={};await openPaper(id,view);}toast('学习状态已保存');}
- catch(error){if(selected===id && $('#study-feedback'))$('#study-feedback').textContent=error.message;}
- finally{pending=false;controls.forEach(e=>e.disabled=false);}
+ const form=e.target;
+ if(form.id!=='paper-study-form')return;
+ e.preventDefault();
+ const button=form.querySelector('[type=submit]');
+ if(pending||button.disabled)return;
+ const {paper}=detail,id=selected,feedback=form.querySelector('#study-feedback');
+ const data={id,revision:paper.study.revision,status:$('#study-status').value,mastery:$('#study-mastery').value};
+ const controls=[...form.querySelectorAll('select,button')];
+ pending=true;controls.forEach(control=>control.disabled=true);feedback.textContent='正在保存…';
+ try{
+   await api('/api/paper-study',data);
+   await load();
+   if(showingPaper(id)){
+     const view=paperViewState($('#entry-detail'));
+     view.drafts={};
+     view.open=view.open.filter(openId=>openId!=='paper-study-controls');
+     await openPaper(id,view);
+     $('#paper-study-controls > summary')?.focus({preventScroll:true});
+   }
+   toast('学习状态已保存');
+ }catch(error){
+   if(form.isConnected)feedback.textContent=error.message;
+ }finally{
+   pending=false;
+   if(form.isConnected){controls.forEach(control=>control.disabled=false);syncStudySave(form);}
+ }
 });
 function configureMode() {
   if(isProjects) return;
@@ -366,13 +506,28 @@ function configureMode() {
   $('#library-search').placeholder=papers ? '搜索论文标题、作者或关键词…' : learning ? '搜索技术或方法…' : '搜索记忆内容…';
   $('#page-name').textContent=$('#page-title').textContent=papers || learning ? '论文' : '记忆';
   document.title='Lodestar · '+$('#page-title').textContent;
-  $('#page-description').textContent=papers ? '收藏、待学与阅读进度。' : learning ? '按知识点查看讨论、实践与掌握依据。' : '对话中沿用的偏好与事实。';
+  $('#page-description').textContent=papers ? '' : learning ? '按知识点查看讨论、实践与掌握依据。' : '对话中沿用的偏好与事实。';
   $('#add-entry').textContent=papers ? '添加论文' : '添加记忆';
   $('#project-filter').hidden=['learning','personal','task'].includes(mode);
   $('#status-filter').hidden=learning;
-  $('#mastery-filter').hidden=!papers;
   $('#add-entry').hidden=learning;
-  $('#status-filter').innerHTML=papers ? '<option value="">所有阅读状态</option><option value="inbox">待整理</option><option value="later">待学</option><option value="reading">在学</option><option value="read">已读</option><option value="archived">归档</option>' : '<option value="">所有记忆状态</option><option value="active">已启用</option><option value="stale">待核实</option><option value="disabled">已停用</option><option value="archived">已归档</option>';
+  const tools=$('.library-tools'), actions=$('#paper-toolbar-actions'), viewTabs=$('#library-tabs');
+  const statusFilter=$('#status-filter'), projectFilter=$('#project-filter');
+  $('#library-status-label').textContent=papers ? '学习状态' : '状态';
+  $('.library-scroll').classList.toggle('paper-list-mode',papers);
+  actions.hidden=paperQuick.hidden=!papers;
+  showPaperFilters(false);
+  if(papers) {
+    viewTabs.after(tools,filterPanel);
+    $('#paper-status-field').append(statusFilter);
+    $('#paper-project-field').append(projectFilter);
+    statusFilter.innerHTML='<option value="">所有学习状态</option>'+stateOptions(readingStates,'');
+    updatePaperFilters();
+  } else {
+    tools.after(filterPanel,viewTabs);
+    actions.before(statusFilter,projectFilter);
+    statusFilter.innerHTML='<option value="">所有记忆状态</option><option value="active">已启用</option><option value="stale">待核实</option><option value="disabled">已停用</option><option value="archived">已归档</option>';
+  }
   $('#library-boundary').hidden=true;
   $('#library-boundary').textContent=papers ? '论文资料长期保存在本地数据库，按项目分别维护状态。保存或从研究收件箱纳入不会下载 PDF、抓取网页、调用模型，也不会自动成为记忆或学习证据。' : '记忆长期保存在本地数据库。个人事实跨任务，项目事实限同项目，任务备注只用于指定任务。停用可恢复；遗忘不清除聊天、备份或服务商已接收的信息。学习证据与普通事实分开维护。';
 }
@@ -386,7 +541,7 @@ if(isProjects) {
   $('#status-filter').innerHTML='<option value="">所有状态</option><option value="active">进行中</option><option value="idea">构想中</option><option value="paused">已暂停</option><option value="archived">已归档</option>';
   $('#library-boundary').textContent='Git 工作区与项目资料不是个人记忆。导入不会运行代码或自动授予模型读取权限；仅显式批准的说明、README 与文件片段可按需外发。项目工作区不包含在 Web 数据库备份中，请单独备份本地未推送提交。';
 } else configureMode();
-try { await refreshLibrary(); tabs(); await load(); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper'))); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
+try { await refreshLibrary(); tabs(); await load(); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper')),undefined,Number(params.get('topic'))||null); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
 
 let filePacket=null,fileProject=null;
 async function openFiles() {

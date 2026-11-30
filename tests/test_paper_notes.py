@@ -8,11 +8,13 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import requests
 
 from lodestar.config import Config
 from lodestar.memory import repo
 from lodestar.web import paper_hub,paper_notes
 from lodestar.web.server import WebApp
+from lodestar.web.server import make_server
 from lodestar.web.tools import assistant_tools
 from lodestar.agent.exposure import record_exposure,discussion_blocks
 
@@ -52,6 +54,106 @@ class PaperNotesTests(unittest.TestCase):
             self.assertEqual(note['user_state'],'questioned')
             self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM learning_events').fetchone()[0],0)
             self.assertEqual(ws.conn.execute('SELECT COUNT(*) FROM assistant_memories').fetchone()[0],0)
+    def test_a_turn_explicitly_without_paper_references_does_not_reuse_an_old_focus(self):
+        with self.app.workspace() as ws,ws.conn:
+            item,_,reply,_=self.pair(ws,question='换个话题，元组可以增添元素吗？')
+            packet=paper_notes.prepare(ws,item,{'paper_focus':PAPER,'referenced_papers':[]},reply['id'])
+            self.assertIsNone(packet)
+
+    def test_paper_evidence_uses_a_real_same_paper_quote_and_hides_on_manual_replacement(self):
+        part="CTC sums the probabilities over all valid alignments."
+        source={**PAPER,'content':'Section 2. Alignment. '+part,'read_depth':'full'}
+        claim='CTC 聚合有效对齐路径的概率。'
+        entries=[
+            {'source_ref':0,'claim':claim,'quote':part,'location':'Section 2'},
+            {'source_ref':0,'claim':claim,'quote':'The input was always empty.','location':'Section 100'},
+            {'source_ref':1,'claim':claim,'quote':part,'location':'Section 2'},
+        ]
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            other={**source,'url':'https://arxiv.org/abs/2611.99999'}
+            saved=paper_notes.save(ws,packet,[{**NOTE,'summary':claim,'paper_evidence':entries}],
+                                   sources=[source,other])[0]
+            note=paper_notes.topic(ws,saved['paper_id'],saved['topic_id'])
+            self.assertEqual(note['paper_evidence'],[
+                {'claim':claim,'quote':part,'url':PAPER['url'],'location':'Section 2','read_depth':'full'}])
+            self.assertEqual(paper_notes.edit(ws,{'paper_id':saved['paper_id'],'topic_id':saved['topic_id'],
+                'version':note['edit_version'],'body':'我重写了笔记。'})['paper_evidence'],[])
+
+    def test_question_filter_only_returns_current_questioned_topics(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,answer,packet=self.pair(ws)
+            saved=self.save(ws,packet)[0]
+            other={**PAPER,'url':'https://arxiv.org/abs/2611.54321','title':'第二篇论文'}
+            item,_,other_answer,_=self.pair(ws)
+            other_packet=paper_notes.prepare(ws,item,{'paper_focus':other},other_answer['id'])
+            self.save(ws,other_packet,[{**NOTE,'paper_url':other['url'],'user_state':'discussed'}])
+            self.assertEqual(paper_hub.catalog(ws,learned_only=True)['total'],2)
+            found=paper_hub.catalog(ws,learned_only=True,questioned=True)['papers']
+            self.assertEqual([paper['questioned_topic']['id'] for paper in found],[saved['topic_id']])
+            ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(answer['id'],))
+            self.assertEqual(paper_hub.catalog(ws,learned_only=True,questioned=True)['total'],0)
+
+    def test_retry_notebook_keeps_the_answer_and_newer_reading_revision(self):
+        from lodestar.web.chat_runs import retry_notebook, notebook_status
+        calls=[]
+        class Audit:
+            def __init__(self,config):self.config=config
+            def close(self):pass
+            def complete_json(self,role,system,payload,**kwargs):
+                calls.append(role)
+                if len(calls)==1:raise RuntimeError('unavailable')
+                return {'items':[],'notes':[NOTE],
+                        'study_updates':[{'paper_ref':0,'status':'later','user_quote':QUESTION}]}
+        self.app.llm_factory=Audit
+        with self.app.workspace() as ws,ws.conn:
+            paper=paper_hub.remember(ws,PAPER,kind='manual',ref='trial')
+        def gather(ws,llm,context,project_id,**callbacks):
+            text=ANSWER+'\n\n[OCR 学习论文]('+PAPER['url']+')'
+            callbacks['on_text'](text)
+            return {**context,'papers':[PAPER],'answer':text,'grounding':{},'dialogue_events':[]}
+        with patch('lodestar.agent.dialogue.gather',side_effect=gather) as foreground:
+            run=self.app.submit('main',QUESTION,'failed-audit')
+            with self.app.lock:
+                first=self.app.workers.get(run)
+            if first:first.join(3)
+            with self.app.workspace() as ws,ws.conn:
+                item=self.app.item(ws,'main')
+                message=ws.conn.execute("SELECT id,content FROM messages WHERE role='assistant'").fetchone()
+                self.assertEqual(notebook_status(self.app,ws,item,[message['id']])[str(message['id'])]['paper_notes_status'],'error')
+                self.assertEqual(ws.conn.execute('SELECT count(*) FROM paper_notebook_audits').fetchone()[0],1)
+                paper_hub.update(ws,{'id':paper,'revision':1,'status':'read','note':'我自己的笔记'})
+            self.assertEqual(retry_notebook(self.app,'main',message['id'])['paper_notes_status'],'pending')
+            with self.app.lock:
+                worker=self.app.workers.get('notebook:'+run)
+            if worker:worker.join(3)
+            self.assertEqual(retry_notebook(self.app,'main',message['id'])['paper_notes_status'],'recorded')
+            foreground.assert_called_once()
+        with self.app.workspace() as ws:
+            self.assertEqual(ws.conn.execute("SELECT content FROM messages WHERE id=?",(message['id'],)).fetchone()[0],message['content'])
+            current=paper_hub.detail(ws,paper)
+            self.assertEqual(current['paper']['study']['status'],'read')
+            self.assertEqual(current['paper']['study']['note'],'我自己的笔记')
+            self.assertEqual(current['discussions']['total'],1)
+            self.assertEqual(ws.conn.execute('SELECT count(*) FROM paper_notebook_audits').fetchone()[0],0)
+        self.assertEqual(calls,['learning_exposure','learning_exposure'])
+
+    def test_visible_bold_quote_maps_back_to_the_original_answer(self):
+        answer='合并后只做**一次矩阵乘法**，推理路径与原模型一致。'
+        quote='合并后只做一次矩阵乘法，推理路径与原模型一致。'
+        with self.app.workspace() as ws,ws.conn:
+            _,_,reply,packet=self.pair(ws,answer=answer)
+            candidate={**NOTE,'block_ids':[0], 'value_quote':quote}
+            self.assertEqual(self.save(ws,packet,[{**candidate,'value_quote':quote.replace('一次','两次')}]),[])
+            saved=self.save(ws,packet,[candidate])[0]
+            note=paper_notes.topic(ws,saved['paper_id'],saved['topic_id'])
+            self.assertEqual(note['value_quote'],answer)
+            self.assertEqual(note['note'],answer)
+            self.assertEqual(note['source_messages'][0]['message_id'],reply['id'])
+            _,_,_,repeat=self.pair(ws,answer=quote+' 继续保持冻结。')
+            self.assertEqual(self.save(ws,repeat,[{**candidate,'topic':'同一结论','value_quote':quote}]),[])
+        self.assertIsNone(paper_notes._quote_anchor('计算 `a**b**c` 的值。','计算 `abc` 的值。'))
+
     def test_rerun_is_idempotent_and_does_not_overwrite_prior_note(self):
         with self.app.workspace() as ws,ws.conn:
             _,_,_,packet=self.pair(ws);first=self.save(ws,packet)[0]
@@ -61,6 +163,66 @@ class PaperNotesTests(unittest.TestCase):
             self.assertEqual(value['discussions']['total'],1)
             self.assertEqual(value['paper']['study_revision'],revision)
             self.assertNotEqual(value['discussions']['notes'][0]['note'],'第二个摘要')
+
+    def test_study_summary_keeps_source_blocks_for_deduplication_and_source_invalidation(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,reply,packet=self.pair(ws)
+            prose='CTC 聚合对齐路径，自回归解码器逐步生成输出。'
+            pid=self.save(ws,packet,[{**NOTE,'summary':prose}])[0]['paper_id']
+            self.assertEqual(paper_notes.catalog(ws,pid)['notes'][0]['note'],prose)
+            _,_,_,repeat=self.pair(ws)
+            self.assertEqual(self.save(ws,repeat),[])
+            ws.conn.execute('UPDATE messages SET content=? WHERE id=?',('回答已修订',reply['id']))
+            self.assertEqual(paper_notes.catalog(ws,pid)['total'],0)
+
+    def test_manual_note_survives_followups_and_source_removal(self):
+        with self.app.workspace() as ws,ws.conn:
+            item,_,reply,packet=self.pair(ws)
+            saved=self.save(ws,packet)[0]
+            paper_id,topic_id=saved['paper_id'],saved['topic_id']
+            current=paper_notes.topic(ws,paper_id,topic_id)
+            manual='复习时先对齐概念。\n\n| 路线 | 用途 |\n| --- | --- |\n| CTC | 文本行 |'
+            patch={'paper_id':paper_id,'topic_id':topic_id,'version':current['edit_version'],'body':manual}
+            edited=paper_notes.edit(ws,patch)
+            self.assertEqual(edited['note'],manual)
+            self.assertEqual(edited['source_messages'],current['source_messages'])
+            with self.assertRaises(paper_notes.NoteConflict):
+                paper_notes.edit(ws,{**patch,'body':'旧版本不能覆盖笔记'})
+            addition='逐字生成的解码器需要按输出顺序执行。'
+            _,_,follow,packet=self.pair(ws,answer=addition)
+            merge={**NOTE,'existing_topic':topic_id,'value_quote':addition,'block_ids':[0],
+                   'value_kind':'boundary','user_state':'discussed'}
+            self.assertEqual(len(self.save(ws,packet,[merge])),1)
+            current=paper_notes.topic(ws,paper_id,topic_id)
+            self.assertEqual(current['note'],manual+'\n\n### 后续讨论\n\n'+addition)
+            ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id IN (?,?)",(reply['id'],follow['id']))
+            self.assertEqual(paper_notes.topic(ws,paper_id,topic_id)['note'],manual)
+            self.assertEqual(paper_notes.topic(ws,paper_id,topic_id)['source_count'],0)
+            self.assertEqual(paper_notes.catalog(ws,paper_id,item=item)['total'],0)
+
+    def test_http_edit_retains_sources_and_rejects_stale_versions(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws)
+            saved=self.save(ws,packet)[0]
+        server=make_server(self.app,0)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        endpoint=f'http://127.0.0.1:{server.server_port}/api/paper-discussions'
+        paper_id,topic_id=saved['paper_id'],saved['topic_id']
+        try:
+            note=requests.get(endpoint,params={'paper':paper_id,'topic':topic_id},timeout=5).json()
+            payload={'paper_id':paper_id,'topic_id':topic_id,'body':'一条改过的学习笔记','version':note['edit_version']}
+            self.assertEqual(requests.post(endpoint,json=payload,timeout=5).status_code,403)
+            headers={'X-Lodestar-Token':self.app.token}
+            updated=requests.post(endpoint,json=payload,headers=headers,timeout=5)
+            self.assertEqual(updated.status_code,200)
+            self.assertEqual(updated.json()['note'],payload['body'])
+            self.assertEqual(updated.json()['source_messages'],note['source_messages'])
+            self.assertEqual(requests.post(endpoint,json=payload,headers=headers,timeout=5).status_code,409)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
     def test_missing_value_unselected_quotes_and_repeated_rounds_do_not_become_notes(self):
         with self.app.workspace() as ws,ws.conn:
             _,_,_,packet=self.pair(ws)

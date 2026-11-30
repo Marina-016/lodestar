@@ -23,9 +23,23 @@
     <div class="library-scroll">
       <div class="library-heading"><div><h1 id="page-title"></h1><p id="page-description"></p></div><div class="library-actions"><button id="connect-local" class="secondary" hidden>连接本地</button><button id="import-project" class="secondary" hidden>从 GitHub 导入</button><button id="add-entry" class="primary"></button></div></div>
       <div id="page-notice" class="library-notice" role="status" hidden></div>
-      <div class="library-tools"><label class="sr-only" for="library-search">搜索</label><input id="library-search" type="search" maxlength="200" placeholder="搜索内容…" /><label class="sr-only" for="status-filter">状态</label><select id="status-filter"></select><label class="sr-only" for="project-filter">所属项目</label><select id="project-filter" hidden></select></div>
+      <div class="library-tools"><div class="library-search-field"><label class="sr-only" for="library-search">搜索</label><input id="library-search" type="search" maxlength="200" placeholder="搜索内容…" /></div><label id="library-status-label" class="sr-only" for="status-filter">状态</label><select id="status-filter"></select><label class="sr-only" for="project-filter">所属项目</label><select id="project-filter" hidden></select>
+        <div id="paper-toolbar-actions" hidden>
+          <div class="paper-sort-field"><select id="paper-sort" aria-label="论文排序"><option value="study">最近学习</option><option value="publication">最新发表</option></select></div>
+          <button type="button" id="paper-filter-toggle" aria-controls="paper-filter-panel" aria-expanded="false">筛选<span id="paper-filter-count" hidden></span></button>
+        </div>
+      </div>
+      <div id="paper-filter-panel" class="paper-filter-panel" aria-label="论文筛选" role="group" hidden>
+        <div id="paper-status-field"><span aria-hidden="true">学习状态</span></div>
+        <div><label for="mastery-filter">掌握自评</label><select id="mastery-filter"></select></div>
+        <div id="paper-project-field"><span aria-hidden="true">所属项目</span></div>
+        <button type="button" id="paper-filter-reset" class="subtle">清除筛选</button>
+      </div>
       <div class="library-tabs" id="library-tabs" aria-label="记忆分类" hidden></div>
-      <div class="library-layout"><section aria-label="条目列表"><div id="list-summary" class="list-summary" role="status"></div><div id="entry-list"></div><div id="pagination" class="library-pagination"></div></section><section id="entry-detail" class="library-detail" aria-label="条目详情" aria-live="polite"><div class="library-placeholder">选择一项，查看内容与来历。</div></section></div>
+      <div class="library-layout"><section aria-label="条目列表"><div class="library-list-summary">
+        <div id="paper-quick-filters" aria-label="论文快速筛选" role="group" hidden><button type="button" data-paper-status="" aria-pressed="true">全部</button><button type="button" data-paper-status="reading" aria-pressed="false">在学</button><button type="button" data-paper-status="read" aria-pressed="false">已读</button><button type="button" data-paper-questioned aria-pressed="false">待厘清</button></div>
+        <div id="list-summary" class="list-summary" role="status"></div>
+      </div><div id="entry-list"></div><div id="pagination" class="library-pagination"></div></section><section id="entry-detail" class="library-detail" aria-label="条目详情" aria-live="polite"><div class="library-placeholder">选择一项，查看内容与来历。</div></section></div>
       <p class="library-boundary" id="library-boundary"></p>
     </div>
   </main>

@@ -14,7 +14,7 @@ export function initializeNavigation() {
   const reopen = document.querySelector('#sidebar-reopen');
   if (!reopen || sidebar.dataset.bound) return;
   sidebar.dataset.bound='true';
-  initializeRetrievalStatus();
+  initializeRetrievalStatus({showDetails:location.pathname==='/engineering'});
   let animationTimer,contentMotion;
   const content=document.querySelector('main');
   const desktop = matchMedia('(min-width: 761px)');
@@ -68,7 +68,7 @@ export async function initializePageNavigation() {
     if(!sidebar.classList.contains('open'))return;
     if(event.key==='Escape')return close(true);
     if(event.key!=='Tab')return;
-    const links=[...sidebar.querySelectorAll('a[href],button:not([disabled])')].filter(e=>e.getClientRects().length);
+    const links=[...sidebar.querySelectorAll('a[href],button:not([disabled]),summary')].filter(e=>e.getClientRects().length);
     const first=links[0],last=links.at(-1);
     if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
     else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
@@ -190,7 +190,7 @@ export function revealDetail() {
     event.stopPropagation();
     hideDetail({restore:true});
     if(location.pathname==='/papers') {
-      const url=new URL(location.href);url.searchParams.delete('paper');history.replaceState(null,'',url);
+      const url=new URL(location.href);url.searchParams.delete('paper');url.searchParams.delete('topic');history.replaceState(null,'',url);
     }
     const row=document.querySelector('#entry-list .selected') || document.querySelector('#entry-list .library-row');
     row?.focus({preventScroll:true});

@@ -1,7 +1,6 @@
-import {readingStates,masteryStates} from './paper-study.mjs';
 import {escape as esc,safeUrl} from './markdown.mjs';
 import {evidenceHTML} from './sources.mjs';
-import {stamp} from './library-views.mjs';
+import {paperList,stamp} from './library-views.mjs';
 import {initializeNavigation,showFormError,clearFormError,revealDetail} from './navigation.mjs';
 initializeNavigation();
 const $=s=>document.querySelector(s),token=$('meta[name="lodestar-token"]').content;
@@ -49,8 +48,9 @@ async function load(){
    const q=new URLSearchParams({page:String(page)});if($('#inbox-state').value)q.set('status',$('#inbox-state').value);
    result=await api('/api/papers?'+q);if(version!==epoch)return;total=result.total;
    $('#watches').innerHTML=$('#jobs').innerHTML='';
-   $('#entry-list').innerHTML=result.papers.map(p=>`<a class="library-row paper-row" href="/papers?paper=${p.id}"><strong>${esc(p.title)}</strong><span class="row-meta">${esc(readingStates[p.study.status])} · 自评：${esc(masteryStates[p.study.mastery])} · ${Number(p.evidence_count)} 条学习记录</span><span class="paper-tags">${p.keywords.slice(0,4).map(k=>`<i>${esc(k)}</i>`).join('')}</span></a>`).join('')||emptyState('还没有论文','对话中引用过的论文和收藏会出现在这里。也可以直接添加论文链接。');
-   $('#list-summary').textContent=total+' 篇论文 · 全部来源';
+   $('#entry-list').innerHTML=result.papers.length ? paperList(result.papers,null,{links:true})
+    : emptyState('还没有匹配的论文','列表显示有学习记录的论文。');
+   $('#list-summary').textContent=total+' 篇有学习记录的论文';
    $('#pagination').innerHTML=total>40?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/40)}</span><button class="subtle" data-page="${page+1}" ${page*40>=total?'disabled':''}>下一页</button>`:'';return;
   }
   result=await api('/api/research?project='+projectId+'&page='+page);if(version!==epoch)return;total=result.total;

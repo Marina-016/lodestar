@@ -57,7 +57,7 @@ function closing(text,delimiter,from,single){
 export function extractMath(input){
   const source=String(input??'');let prefix='\uE000math';
   while(source.includes(prefix))prefix+='_';
-  const formulas=[];let out='',i=0,fence=null;
+  const formulas=[], raw=[];let out='',i=0,fence=null;
   while(i<source.length){
     const atLineStart=i===0||source[i-1]==='\n';
     if(atLineStart){
@@ -90,14 +90,17 @@ export function extractMath(input){
       const body=source.slice(i+open.length,end<0?source.length:end);
       if(end>=0&&body.trim()&&(open!=='$'||!body.includes('\n'))){
         const token=prefix+formulas.length+'\uE001';
-        formulas.push(renderFormula(body,display));out+=token;i=end+close.length;continue;
+        formulas.push(renderFormula(body,display));raw.push(source.slice(i,end+close.length));out+=token;i=end+close.length;continue;
       }
       if(end<0&&display){
         const token=prefix+formulas.length+'\uE001';
-        formulas.push('<span class="math-pending" role="status">公式生成中…</span>');out+=token;i=source.length;continue;
+        formulas.push('<span class="math-pending" role="status">公式生成中…</span>');raw.push(source.slice(i));out+=token;i=source.length;continue;
       }
     }
     out+=source[i++];
   }
-  return {source:out,restore:html=>html.replace(new RegExp(prefix+'(\\d+)\uE001','g'),(_,index)=>formulas[Number(index)])};
+  const replace=(text,value)=>text.replace(new RegExp(prefix+'(\\d+)\uE001','g'),(_,index)=>value(Number(index)));
+  return {source:out,restore:html=>replace(html,i=>formulas[i]),restoreSource:text=>replace(text,i=>raw[i]),
+    restoreEditable:html=>replace(html,i=>
+      '<span contenteditable="false" data-note-source="'+escape(raw[i])+'">'+formulas[i]+'</span>')};
 }

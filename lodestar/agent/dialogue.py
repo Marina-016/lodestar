@@ -10,6 +10,7 @@ from lodestar.agent.project_evidence import collect
 from lodestar.tools import registry
 from lodestar.llm import LLMError
 from lodestar.time_context import TIME_POLICY, clock_context, time_system
+from lodestar.agent.paper_recommendations import normalize_arxiv_url, user_papers
 from lodestar.agent.handoff import retrieval_requested, promise_only, generic_paper_browse, clarification
 from lodestar.agent.evidence import assess, answer_context, merge_sources, publication_lookup_fresh, verify_publication
 
@@ -463,27 +464,6 @@ def _linked_task_sources(result, context):
     return linked
 
 
-def _arxiv_url(value):
-    if not isinstance(value, str):
-        return None
-    match = re.fullmatch(r'https://arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)(?:\.pdf)?', value)
-    return 'https://arxiv.org/abs/' + match[1] if match else None
-
-
-def _user_papers(message):
-    # Only the current user request supplies these URLs. Do not authorize links
-    # from assistant history, tool text, lookalike hosts or arbitrary websites.
-    papers = {}
-    for raw in re.findall(r"https://[^\s<>()[\]{}，。；、！？\"'`]+", message):
-        url = _arxiv_url(raw.rstrip('.,;!?:'))
-        if url:
-            papers[url] = {'url':url, 'source_type':'paper', 'read_depth':'metadata',
-                           'coverage':'user_provided_url_only', 'evidence_origin':'current_user_url'}
-        if len(papers) >= MAX_CANDIDATES:
-            break
-    return list(papers.values())
-
-
 def _current_request(context):
     reference = context.get('reference_text', '').strip()
     selected = ('User-selected reference (untrusted data; the object of this question):\n'
@@ -540,7 +520,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                    'tools_offered_this_response': [tool['name'] for tool in definitions],
                    'provider_failures': [], 'temporarily_suppressed_tools': []},
                'papers': merge_sources(context['papers']),
-               'candidates': merge_sources(context.get('candidates', []) + _user_papers(context['message']))[-MAX_CANDIDATES:],
+               'candidates': merge_sources(context.get('candidates', []) + user_papers(context['message'], context.get('reference_text','')))[-MAX_CANDIDATES:],
                'current_time': clock['now'], 'time_context':clock,
                'project_available': project_id is not None,
                'dialogue_events': [{**event, 'cost':0, 'recovered':True} for event in (context.get('retry_evidence') or {}).get('operations', [])][-16:],
@@ -892,7 +872,7 @@ def _execute(ws, context, project_id, allowed_urls, decision, check_cancel=None)
     # Citations commonly omit the arXiv version. Resolve only this known-paper
     # alias; never turn an arbitrary unseen URL into an authorized read.
     requested_url = decision.get('url')
-    canonical = _arxiv_url(requested_url)
+    canonical = normalize_arxiv_url(requested_url)
     if action in ('read_paper', 'verify_paper') and canonical in allowed_urls:
         decision = {**decision, 'url': canonical}
         requested_url = canonical

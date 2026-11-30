@@ -171,7 +171,8 @@ class WebApp:
         """
         preview = {key: metadata[key] for key in ('reference_text', 'model_configuration', 'action_receipts',
                                                    'run_id', 'status', 'model_error', 'partial_answer', 'suggested_prompts',
-                                                   'paper_focus', 'referenced_papers', 'error_message', 'timing')
+                                                   'paper_focus', 'referenced_papers', 'error_message', 'timing',
+                                                   'paper_notes_status', 'paper_reading_updates', 'paper_notes')
                    if key in metadata}
         candidates = [cls._source_preview(source) for source in metadata.get('candidates', [])]
         details = [cls._source_preview(source) for source in metadata.get('source_details', [])]
@@ -606,6 +607,7 @@ class WebApp:
                                        if e.get('action') in ('search_papers','discover_papers','search_web','read_webpage','read_paper','verify_paper','get_paper_impact','search_updates')]}}
                     ws.conn.execute("UPDATE messages SET content='',kind='superseded',metadata=? WHERE id=?",
                                     (json.dumps(retired,ensure_ascii=False),old['id']))
+                    ws.conn.execute('DELETE FROM paper_notebook_audits WHERE message_id=?',(old['id'],))
             signal = self.cancel_signals[run_id] = threading.Event()
         try:
             def work(*worker_args):
@@ -748,6 +750,7 @@ class WebApp:
                            'action_receipts': previous.get('action_receipts', [])}
                 ws.conn.execute("UPDATE messages SET content='',kind='superseded',metadata=? WHERE id=?",
                     (json.dumps(retired,ensure_ascii=False),row['id']))
+                ws.conn.execute('DELETE FROM paper_notebook_audits WHERE message_id=?',(row['id'],))
             for run_id in run_ids:
                 if not ws.conn.execute('SELECT 1 FROM web_runs WHERE id=? AND item_id=?', (run_id,item_id)).fetchone():
                     continue

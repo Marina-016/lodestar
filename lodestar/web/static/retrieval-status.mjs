@@ -25,7 +25,20 @@ function arxivValues(data){
   return [{...value,name:'arXiv'}];
 }
 
-export function initializeRetrievalStatus(){
+function probeRequest(signal){
+  const token=document.querySelector('meta[name="lodestar-token"]')?.content;
+  if(!token)return;
+  return fetch('/api/retrieval-probe',{method:'POST',headers:{'Content-Type':'application/json','X-Lodestar-Token':token},body:'{}',signal});
+}
+
+export function initializeRetrievalStatus({showDetails=false}={}){
+  if(!showDetails){
+    function check(){if(!document.hidden)probeRequest()?.catch(()=>{});}
+    document.addEventListener('visibilitychange',check);
+    window.addEventListener('pageshow',event=>{if(event.persisted)check();});
+    check();
+    return;
+  }
   const header=document.querySelector('.topbar');
   if(!header||document.querySelector('#retrieval-status'))return;
   const button=element('button','retrieval-status-button');button.id='retrieval-status';button.type='button';
@@ -65,11 +78,11 @@ export function initializeRetrievalStatus(){
   function schedule(){clearTimeout(timer);if(!disposed&&!document.hidden)timer=setTimeout(update,values.some(p=>p.state==='checking')?1000:15000);}
   async function probe(){
     if(disposed||document.hidden||probePending)return;
-    const token=document.querySelector('meta[name="lodestar-token"]')?.content;
-    if(!token)return;
-    const controller=new AbortController();probePending=controller;
+    const controller=new AbortController(),request=probeRequest(controller.signal);
+    if(!request)return;
+    probePending=controller;
     try{
-      const response=await fetch('/api/retrieval-probe',{method:'POST',headers:{'Content-Type':'application/json','X-Lodestar-Token':token},body:'{}',signal:controller.signal});
+      const response=await request;
       if(!response.ok)throw Error('probe unavailable');
       const data=await response.json();
       if(!disposed){values=arxivValues(data);render();}

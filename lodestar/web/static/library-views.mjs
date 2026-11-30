@@ -1,4 +1,4 @@
-import {readingStates, masteryStates} from './paper-study.mjs';
+import {learningDate, paperAssessment, paperMastery, readingStates} from './paper-study.mjs';
 import { escape as esc, safeUrl } from './markdown.mjs';
 export {paperDetail} from './paper-detail.mjs';
 export const scopes = {personal:'个人',project:'项目',task:'任务'};
@@ -31,13 +31,29 @@ export function noteRow(n, selected) {
 export function projectRow(p, selected) {
   return `<button class="library-row ${selected === p.id ? 'selected' : ''}" data-project="${Number(p.id)}" aria-pressed="${selected === p.id}"><strong>${esc(p.name)}</strong><span class="row-text secondary-copy">${esc(p.description || '还没有项目说明')}</span><span class="row-meta"><span>${projectStatuses[p.status] || '未知状态'} · ${Number(p.memory_count)} 条项目记忆</span><span>${p.local_vault ? (p.local_vault.kind==='obsidian'?'Obsidian Vault':'本地笔记') : p.has_workspace ? 'Git 工作区' : p.repository ? '待建立工作区' : '手动项目'}</span></span></button>`;
 }
-const paperStatus = {inbox:'收件箱',later:'稍后读',reading:'在读',read:'已读',archived:'归档'};
-const paperPriority = {high:'高优先级',normal:'普通',low:'低优先级'};
-const paperDepth = {metadata:'元数据',abstract:'摘要',method:'方法段落',experiments:'实验段落',full:'有界全文证据'};
-export function paperRow(p, selected) {
-  const relation = p.study ? `${readingStates[p.study.status]} · 自评：${masteryStates[p.study.mastery]}` : p.project_id ? `${paperStatus[p.status] || p.status} · ${paperPriority[p.priority] || p.priority}` : '未关联项目';
-  const people = (p.authors || []).slice(0,3).join(' · ');
-  return `<button class="library-row paper-row ${selected === p.id ? 'selected' : ''}" data-paper="${Number(p.id)}" aria-pressed="${selected === p.id}"><strong>${esc(p.title)}</strong><span class="row-text secondary-copy">${esc([p.published_year, p.venue, people].filter(Boolean).join(' · ') || '尚未补充作者、年份或发表信息')}</span><span class="row-meta"><span>${esc(relation)}</span><span>${p.study ? Number(p.evidence_count||0)+' 条学习记录' : esc(p.reading_depth ? paperDepth[p.reading_depth] || p.reading_depth : '未读')}</span></span>${(p.keywords || []).length ? `<span class="paper-tags">${p.keywords.slice(0,4).map(tag=>`<i>${esc(tag)}</i>`).join('')}</span>` : ''}</button>`;
+export function paperRow(p, selected, {links=false}={}) {
+  const status = p.study?.status;
+  const rating = paperMastery(p);
+  const question=p.questioned_topic;
+  const keywords = (p.keywords || []).slice(0,3).join(' · ');
+  const active = selected === p.id;
+  const rowClass = `library-row paper-row${active ? ' selected' : ''}`;
+  const day = learningDate(p.studied_at);
+  const studied = day ? `<time datetime="${esc(p.studied_at)}">${esc(day)}</time>` : '—';
+  const published = p.publication;
+  const publicationLabel = published?.kind==='preprint' ? 'arXiv 首投' : published?.kind==='year' ? '仅年份' : '';
+  const content = `<span class="paper-list-main"><strong>${esc(p.title)}</strong>${keywords ? `<span class="paper-list-keywords" title="${esc(keywords)}">${esc(keywords)}</span>` : ''}${question?`<span class="paper-list-question">待厘清 · ${esc(question.topic)}</span>`:''}</span>
+    <span class="paper-list-date paper-list-studied"><span class="paper-list-date-label sr-only">最近学习</span>${studied}</span>
+    <span class="paper-list-date paper-list-release"><span class="paper-list-date-label sr-only">发表日期</span>${published ? `<time datetime="${esc(published.date)}">${esc(published.date)}</time>` : '—'}${publicationLabel ? `<small>${publicationLabel}</small>` : ''}</span>
+    ${p.study ? `<span class="paper-list-tag paper-list-reading" data-progress="${esc(status || '')}"><span class="sr-only">学习状态：</span>${esc(readingStates[status] || '待整理')}</span>
+    <span class="paper-list-tag paper-list-mastery" data-rated="${rating.rated}" title="${esc(paperAssessment(p))}"><span class="sr-only">掌握程度：</span>${esc(rating.label)}</span>` : ''}`;
+  return links
+    ? `<a class="${rowClass}" href="/papers?paper=${Number(p.id)}${question?`&amp;topic=${Number(question.id)}&amp;review=1`:''}">${content}</a>`
+    : `<button type="button" class="${rowClass}" data-paper="${Number(p.id)}"${question?` data-topic="${Number(question.id)}"`: ''} aria-pressed="${active}">${content}</button>`;
+}
+export function paperList(papers, selected, options) {
+  return `<div class="paper-list"><div class="paper-list-head" aria-hidden="true"><span>论文标题</span><span>最近学习</span><span>发表日期</span><span>学习状态</span><span>掌握程度</span></div>
+    <ul class="paper-list-rows" role="list" aria-label="论文列表">${papers.map(p=>`<li>${paperRow(p,selected,options)}</li>`).join('')}</ul></div>`;
 }
 export function noteDetail(n, history) {
   const origin = n.source === 'conversation' ? '来自对话' : n.source === 'legacy' ? '旧记录保留' : '手动保存';

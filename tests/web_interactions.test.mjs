@@ -21,20 +21,19 @@ test('learning evidence presents labeled quotes without interpreting untrusted H
  assert.ok(html.includes('&lt;img')&&!html.includes('<img'));
  assert.ok(!html.includes('paper_quote')&&!html.includes('message_id'));
  const unknown=observationHTML(JSON.stringify({legacy_payload:{a:'<script>bad()</script>'}}));
- assert.ok(unknown.includes('<details class="evidence-technical">'));
- assert.ok(!unknown.includes('<details open')&&!unknown.includes('<script>'));
+ assert.equal(unknown,'');
  assert.ok(observationHTML('手工记下的感受').includes('手工记下的感受'));
 });
 test('paper reading actions precede long metadata and separate saved state from mastery',()=>{
  const html=paperDetail({paper:{id:1,title:'Test',links:['javascript:bad()','https://example.org/paper'],keywords:['long tag'],study:{status:'inbox',mastery:'understand',note:'<script>'},evidence_mastery:'unknown'},evidence:[],origins:[],projects:[],impact:{}},'main');
  assert.ok(html.indexOf('data-action="use-paper"')<html.indexOf('id="paper-panel-info"'));
- assert.ok(html.includes('继续学习')&&html.includes('打开原文')&&html.includes('稍后学'));
- assert.ok(html.includes('不会自动读取 PDF')&&!html.includes('href="javascript:'));
- assert.ok(html.includes('能理解')&&html.includes('尚无掌握验证'));
+ assert.ok(html.includes('继续学习')&&html.includes('打开原文')&&html.includes('<option value="later">待学</option>'));
+ assert.ok(!html.includes('href="javascript:'));
+ assert.ok(html.includes('自评 · 能理解')&&!html.includes('paper-learning-evidence'));
 });
-test('time dividers describe continuity instead of claiming a new isolated conversation',()=>{
+test('time dividers show when the messages were sent',()=>{
  const html=newChatDivider({created_at:'2026-11-20T10:00:00Z'});
- assert.ok(html.includes('<time datetime=')&&html.includes('仍沿用当前对话空间'));
+ assert.match(html,/<time datetime=/);
  assert.match(html, /\d{2}:\d{2}/);
  assert.ok(!html.includes('继续对话'));
  assert.equal(newChatDivider({created_at:'invalid'}),'');

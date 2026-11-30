@@ -97,79 +97,94 @@ function listItem(line) {
   const match=/^[ \t]*(?:([-*+])|(\d{1,9})[.)、．])[ \t]+(.*)$/.exec(line);
   return match ? {ordered:!!match[2],start:Number(match[2]||1),text:match[3]} : null;
 }
-export function markdown(source, links = null) {
+function tableCells(line) {
+  const text=line.trim(), cells=[''];
+  for(let i=0;i<text.length;i++){
+    const char=text[i];
+    if(char==='\\' && (text[i+1]==='|' || text[i+1]==='\\')) cells[cells.length-1]+=text[++i];
+    else if(char==='|') cells.push('');
+    else cells[cells.length-1]+=char;
+  }
+  if(text.startsWith('|')) cells.shift();
+  if(text.endsWith('|') && cells.at(-1)==='') cells.pop();
+  return cells.map(cell=>cell.trim());
+}
+export function markdown(source, links = null, blocks = null) {
   const renderInline = (text) => inline(text, links);
   const math=extractMath(source);
   const lines = math.source
     .replace(/\r/g, "")
     .split("\n");
   let out = "",
-    p = [];
+    p = [], paragraphStart = 0;
+  const append = (html, start, end, extra, editableHtml = html) => {
+    out += html;
+    blocks?.push({...extra, source:math.restoreSource(lines.slice(start,end).join("\n")), html:math.restoreEditable(editableHtml)});
+  };
   const flush = () => {
     if (p.length) {
-      out += `<p>${p.map(renderInline).join("<br>")}</p>`;
+      append(`<p>${p.map(renderInline).join("<br>")}</p>`,paragraphStart,paragraphStart+p.length);
       p = [];
     }
   };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const startLine = i, line = lines[i];
     if (/^```/.test(line)) {
       flush();
       const diagram = /^```mermaid\s*$/i.test(line);
-      let code = [];
+      let code = [], html;
       while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
       if (diagram && i >= lines.length) {
-        out += '<div class="diagram-pending" role="status">图表生成中…</div>';
+        html = '<div class="diagram-pending" role="status">图表生成中…</div>';
       } else if (diagram) {
         const source = code.join('\n');
         const type = source.trim().split(/\s/)[0];
         const label = ({mindmap:'层级图',sequenceDiagram:'时序图',classDiagram:'结构图',erDiagram:'关系图'})[type] || '流程图';
-        out += `<figure class="diagram-card"><div class="diagram-toolbar"><strong>${label}</strong><div><button type="button" data-diagram-action="expand" disabled>放大查看</button><button type="button" data-diagram-action="copy">复制代码</button><button type="button" data-diagram-action="svg" disabled>下载 SVG</button><button type="button" data-diagram-action="png" disabled>下载 PNG</button></div></div><div class="diagram-preview"></div><figcaption class="diagram-status" role="status">回答完成后显示图表</figcaption><details class="diagram-code"><summary>查看图表代码</summary><pre><code>${escape(source)}</code></pre></details></figure>`;
-      } else out += `<pre><code>${escape(code.join("\n"))}</code></pre>`;
+        html = `<figure class="diagram-card"><div class="diagram-toolbar"><strong>${label}</strong><div><button type="button" data-diagram-action="expand" disabled>放大查看</button><button type="button" data-diagram-action="copy">复制代码</button><button type="button" data-diagram-action="svg" disabled>下载 SVG</button><button type="button" data-diagram-action="png" disabled>下载 PNG</button></div></div><div class="diagram-preview"></div><figcaption class="diagram-status" role="status">回答完成后显示图表</figcaption><details class="diagram-code"><summary>查看图表代码</summary><pre><code>${escape(source)}</code></pre></details></figure>`;
+      } else html = `<pre><code>${escape(code.join("\n"))}</code></pre>`;
+      append(html,startLine,i+1);
     } else if (/^#{1,4}\s/.test(line)) {
       flush();
       const m = line.match(/^(#{1,4})\s+(.*)$/);
-      out += `<h${m[1].length}>${renderInline(m[2])}</h${m[1].length}>`;
+      append(`<h${m[1].length}>${renderInline(m[2])}</h${m[1].length}>`,i,i+1);
     } else if (/^\s*[-*_]{3,}\s*$/.test(line)) {
       flush();
-      out += "<hr>";
+      append("<hr>",i,i+1);
     } else if (
       line.includes("|") &&
       i + 1 < lines.length &&
       /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(lines[i + 1])
     ) {
       flush();
-      const cells = (l) =>
-        l
-          .trim()
-          .replace(/^\||\|$/g, "")
-          .split("|")
-          .map((c) => c.trim());
-      out +=
+      let html =
         '<div class="table-wrap"><table><thead><tr>' +
-        cells(line)
+        tableCells(line)
           .map((c) => `<th>${renderInline(c)}</th>`)
           .join("") +
         "</tr></thead><tbody>";
       i++;
       while (i + 1 < lines.length && lines[i + 1].includes("|"))
-        out +=
+        html +=
           "<tr>" +
-          cells(lines[++i])
+          tableCells(lines[++i])
             .map((c) => `<td>${renderInline(c)}</td>`)
             .join("") +
           "</tr>";
-      out += "</tbody></table></div>";
+      const table = blocks && {
+        tableRows: [lines[startLine],...lines.slice(startLine+2,i+1)].map(row=>tableCells(row).map(math.restoreSource)),
+        divider: lines[startLine+1],
+      };
+      append(html+"</tbody></table></div>",startLine,i+1,table);
     } else if (listItem(line)) {
       flush();
       const first=listItem(line),tag=first.ordered?'ol':'ul';
       const start=first.ordered&&first.start!==1?` start="${first.start}"`:'';
       const sameList=item=>item&&item.ordered===first.ordered;
-      out+=`<${tag}${start}>`;
+      let html=`<${tag}${start}>`;
       while(i<lines.length){
         const item=listItem(lines[i]);
         if(!sameList(item))break;
-        out+=`<li>${renderInline(item.text)}</li>`;
+        html+=`<li>${renderInline(item.text)}</li>`;
         i++;
         // Blank lines separate loose items, not independent lists starting at 1.
         const gap=i;
@@ -177,7 +192,7 @@ export function markdown(source, links = null) {
         if(i>gap&&!sameList(listItem(lines[i]||''))){i=gap;break;}
       }
       i--;
-      out+=`</${tag}>`;
+      append(html+`</${tag}>`,startLine,i+1);
     } else if (/^>\s?/.test(line)) {
       flush();
       const quoted = [];
@@ -188,9 +203,17 @@ export function markdown(source, links = null) {
       i--;
       // A copied prompt is often one multi-line quote. Reparse its contents so
       // headings, dividers and fenced code remain structural rather than raw text.
-      out += `<blockquote>${markdown(quoted.join("\n"), links)}</blockquote>`;
+      const inner = quoted.join("\n");
+      const html = markdown(inner, links);
+      const children = [];
+      if(blocks)markdown(inner,null,children);
+      append(`<blockquote>${html}</blockquote>`,startLine,i+1,{children},
+        blocks ? `<blockquote>${children.map(block=>block.html).join("")}</blockquote>` : undefined);
     } else if (!line.trim()) flush();
-    else p.push(line);
+    else {
+      if (!p.length) paragraphStart = i;
+      p.push(line);
+    }
   }
   flush();
   return math.restore(out);

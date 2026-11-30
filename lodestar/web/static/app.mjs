@@ -19,12 +19,12 @@ import { initializeTermHelp } from "./term-help.mjs";
 import { $, icon } from './ui.mjs';
 import { initializeModelSettings } from './model-settings.mjs';
 import { initializeContextPanel } from './context-panel.mjs';
-import { assistantHTML, newChatDivider, userMessage } from './message-view.mjs';
+import { assistantHTML, newChatDivider, userMessage, notebookReceipt } from './message-view.mjs';
 initializeNavigation();
 initializeChatWidth();
 initializeAppearance();
 const companion = initializeCompanion({notify:toast});
-let activeStream=null, stoppingRunId=null, followupWatch=null;
+let activeStream=null, stoppingRunId=null, followupWatch=null, notebookTimer=null;
 let followScroll=null, streamViewport=null, viewportFrame=null;
 const token = $('meta[name="lodestar-token"]').content;
 let submitting = false;
@@ -292,6 +292,32 @@ async function addRequestedPaperReference() {
     toast('未能加入论文资料：' + error.message);
   }
 }
+function paintNotebook(id, result){
+  const message=state.messages.find(m=>String(m.id)===String(id));
+  if(!message)return;
+  message.metadata={...message.metadata,...result};
+  const view=$(`[data-message="${CSS.escape(String(id))}"] .notebook-receipt`);
+  if(view)view.innerHTML=notebookReceipt(message.metadata,id);
+}
+function watchNotebook(delay=900){
+  clearTimeout(notebookTimer);
+  const ids=state.messages.filter(m=>m.role==='assistant'&&m.id>state.item.context_after
+     &&m.metadata?.paper_notes_status==='pending').slice(-12).map(m=>m.id);
+  if(!ids.length)return;
+  const item=itemId, epoch=generation;
+  notebookTimer=setTimeout(async()=>{
+    const query=new URLSearchParams({item,messages:ids.join(',')});
+    try{
+      const result=await api('/api/paper-notebook-status?'+query);
+      if(epoch!==generation||item!==itemId)return;
+      for(const id of ids)paintNotebook(id,result[id]||{paper_notes_status:''});
+    }catch{
+      if(epoch===generation&&item===itemId)watchNotebook(Math.min(10000,delay*2));
+      return;
+    }
+    watchNotebook();
+  },delay);
+}
 function renderMessages() {
   $("#messages").innerHTML = state.messages
     .map((m, index) =>
@@ -310,6 +336,7 @@ function renderMessages() {
   $("#welcome").hidden = !!state.messages.length;
   $("#messages").hidden = !state.messages.length;
   mountDiagrams($("#messages"));
+  watchNotebook();
   $("#welcome h1").textContent =
     itemId === "main" ? "今天，想研究什么？" : state.item.name;
   $("#welcome>p").innerHTML =
@@ -384,7 +411,6 @@ async function load(id = itemId) {
       if (selected.changed) {
         data = await api('/api/state?item=' + encodeURIComponent(id));
         if (epoch !== generation) return;
-        toast(`默认使用最近成功模型 ${selected.model}；未自动发送请求`);
       }
     }
     state = data;
@@ -404,18 +430,17 @@ async function load(id = itemId) {
     else if (state.run?.status === "cancelled")
       setStatus("本轮已停止，已保留生成内容。");
     else if (state.run?.status === "interrupted")
-      setStatus("上次运行已中断，未自动重试。");
+      setStatus("上次回答中断了，可以重新生成。");
     else if (!state.enabled && state.mode !== "mock")
-      setStatus("模型调用已暂停 · 点击模型名称可启用");
-    else if (state.mode === "mock") setStatus("离线演示模式 · 不调用真实模型");
+      setStatus("回答已暂停，可以在模型设置里开启。");
+    else if (state.mode === "mock") setStatus("离线演示");
     if(state.followup?.error)setStatus(state.followup.error);
     if (!activeRun && state.model_selection?.current_blocked)
       setStatus('当前模型不可用 · 点击模型名称选择其他模型');
   } catch (error) {
     if (epoch !== generation) return;
     if (id !== "main") return load("main");
-    if(!showFormError(error.message)) toast(error.message);
-    setStatus("本地服务未连接，请刷新重试");
+    setStatus("暂时无法打开对话，请刷新重试。");
   }
 }
 function startPoll(run) {
@@ -546,10 +571,9 @@ function startPoll(run) {
       stopDisplay();
       clearInterval(waitTimer);
       if (epoch !== generation) return;
-      setStatus("和本地服务暂时断开了。后台可能还在运行，刷新后可以接回来。");
+      setStatus("连接断开了，刷新页面可查看最新进度。");
       activeRun = null;
       controls();
-      if(!showFormError(error.message)) toast(error.message);
     }
   };
   tick();
@@ -790,6 +814,15 @@ $("#messages").onclick = async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   b.closest(".message-more")?.removeAttribute("open");
+  if(b.dataset.notebookRetry){
+    const item=itemId,id=Number(b.dataset.notebookRetry);
+    b.disabled=true;
+    try{
+      const result=await api('/api/paper-notebook-retry',{item,message_id:id});
+      if(item===itemId){paintNotebook(id,{...result,notebook_retrying:true});watchNotebook();}
+    }catch{toast('暂时无法补记，请稍后再试。');b.disabled=false;}
+    return;
+  }
   if(b.hasAttribute('data-followup-retry')){
     if($('#prompt').value.trim())return toast('先保留当前输入，再重新填写补充。');
     $('#prompt').value=state.followup.message;$('#prompt').dispatchEvent(new Event('input'));if(state.followup.reference_text)appendReference(state.followup.reference_text);$('#prompt').focus();return;

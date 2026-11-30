@@ -8,7 +8,7 @@ test('citation cards distinguish zero, missing, percentile and stale evidence',(
     data:{citation_count:12,fwci:1.75,citation_percentile:.92,subfield:'<script>bad</script>'}}}};
   const html=impactPanel(impact);
   assert.match(html,/>0<\/dd>/); assert.match(html,/未知/); assert.match(html,/92\.0%/);
-  assert.match(html,/影响力尚待观察/); assert.match(html,/接口限流/); assert.match(html,/保留上次数据/);
+ assert.match(html,/影响力尚待观察/); assert.match(html,/查询繁忙/); assert.match(html,/保留上次数据/);
   assert.doesNotMatch(html,/<script>/);
   const reference=impactReference(impact);
   assert.match(reference,/Semantic Scholar：引用数 0/); assert.match(reference,/OpenAlex：引用数 12/);

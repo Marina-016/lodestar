@@ -1,6 +1,7 @@
 """Foreground reply execution and optional exposure audit, with one owned lifecycle."""
 import json
 import time
+import threading
 
 from lodestar.llm import LLMClient, LLMError
 from lodestar.memory import repo
@@ -109,6 +110,11 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                             **({'paper_notes_status': 'pending'} if discussion else {})}
                 with ws.conn:
                     ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?', (json.dumps(metadata,ensure_ascii=False),last['id']))
+                    if discussion:
+                        ws.conn.execute('INSERT OR REPLACE INTO paper_notebook_audits VALUES(?,?,?,?)',
+                            (last['id'],run_id,json.dumps(discussion,ensure_ascii=False),
+                             json.dumps([{'url':s['url'],'source_type':'paper','read_depth':s.get('read_depth'),
+                                          'content':s['content'][:6000]} for s in exposure_sources],ensure_ascii=False)))
             with app.lock, ws.conn:
                 status = 'error' if result.get('status') == 'error' else 'completed'
                 if signal.is_set() or result.get('status') == 'cancelled':
@@ -191,46 +197,168 @@ def _persist_failed_reply(app, ws, run_id, item, cfg, message, reference_text, s
             'error_message': notice, 'action_receipts': receipts, 'timing': timing}
 
 
-def _record_reply_exposure(app, ws, llm, item, run_id, message_id, goal, answer, sources, signal, *, discussion=None):
-    """Optional post-answer work cannot fail or overwrite the foreground reply."""
+def _store_audit(ws, run_id, message_id, outcome):
+    row=ws.conn.execute('SELECT metadata,kind FROM messages WHERE id=?',(message_id,)).fetchone()
+    if not row or row['kind'] in ('superseded','cancelled','error'):
+        return
+    metadata=json.loads(row['metadata'])
+    if metadata.get('run_id')!=run_id:
+        return
+    run=ws.conn.execute('SELECT result FROM web_runs WHERE id=?',(run_id,)).fetchone()
+    if not run:
+        return
+    result=json.loads(run['result'])
+    if result.get('source_removed'):
+        return
+    ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?',
+                    (json.dumps({**metadata,**outcome},ensure_ascii=False),message_id))
+    ws.conn.execute('UPDATE web_runs SET result=? WHERE id=?',
+                    (json.dumps({**result,**outcome},ensure_ascii=False),run_id))
+    if outcome.get('paper_notes_status') in ('recorded','no_relevant_notes'):
+        ws.conn.execute('DELETE FROM paper_notebook_audits WHERE message_id=?',(message_id,))
+
+
+def _record_reply_exposure(app, ws, llm, item, run_id, message_id, goal, answer, sources, signal, *, discussion=None, retry=False):
+    """Commit paper writes and their receipt together. A retry never regenerates the answer."""
     from lodestar.agent.exposure import record_exposure
-    saved_notes=[];saved_reading=[]
+    from lodestar.web import paper_notes
+    outcome={}
     def save_notebook(value):
-        from lodestar.web import paper_notes
         with app.lock, ws.conn:
-            if not app.closing and not signal.is_set():
-                saved_reading.extend(paper_notes.save_study(ws,discussion,value['study_updates']))
-                saved_notes.extend(paper_notes.save(ws,discussion,value['notes'],
-                    preserve_reading={r['paper_id'] for r in saved_reading}))
+            if app.closing or signal.is_set():
+                return
+            reading=paper_notes.save_study(ws,discussion,value['study_updates'])
+            notes=paper_notes.save(ws,discussion,value['notes'],
+                preserve_reading={r['paper_id'] for r in reading},sources=sources)
+            progress={'paper_reading_updates':reading,'paper_notes':notes,
+                      'paper_notes_status':'recorded' if notes or any(r['applied'] for r in reading) else 'no_relevant_notes'}
+            _store_audit(ws,run_id,message_id,progress)
+        outcome.update(progress)
     try:
         if app.closing or signal.is_set():
-            outcome = {'learning_exposure_status': 'cancelled'}
+            state='cancelled'
         else:
-            task = ws.conn.execute('SELECT task_id FROM agent_sessions WHERE conversation_id=?',
-                                   (item['conversation_id'],)).fetchone()
-            exposure = record_exposure(ws, llm, task['task_id'] if task else None,
-                app.user(item['id']), answer, sources, goal=goal,
-                **({'discussion_papers':discussion['papers'],'on_notebook':save_notebook} if discussion else {}))
-            outcome = {'learning_exposure': exposure,
-                       'learning_exposure_status': 'recorded' if exposure else 'no_supported_methods'}
+            task=ws.conn.execute('SELECT task_id FROM agent_sessions WHERE conversation_id=?',
+                                 (item['conversation_id'],)).fetchone()
+            exposure=record_exposure(ws,llm,task['task_id'] if task else None,
+                app.user(item['id']),answer,sources,goal=goal,
+                **({'discussion_papers':discussion['papers'],'on_notebook':save_notebook} if discussion else {}),
+                **({'record_items':False} if retry else {}))
+            state='recorded' if exposure else 'no_supported_methods'
+            if not retry:
+                outcome['learning_exposure']=exposure
     except Exception as error:
-        outcome = {'learning_exposure_status': 'error', 'learning_exposure_error': type(error).__name__}
-    if discussion:
-        outcome.update(paper_reading_updates=saved_reading,paper_notes=saved_notes,paper_notes_status='recorded' if saved_notes or saved_reading else
-            'cancelled' if app.closing or signal.is_set() else 'error' if outcome['learning_exposure_status']=='error' else 'no_relevant_notes')
+        state='error'
+        if not retry:
+            outcome['learning_exposure_error']=type(error).__name__
+    if not retry:
+        outcome['learning_exposure_status']=state
+    if discussion and 'paper_notes_status' not in outcome:
+        outcome['paper_notes_status']='cancelled' if app.closing or signal.is_set() else 'error'
     try:
         with app.lock, ws.conn:
-            row = ws.conn.execute('SELECT metadata,kind FROM messages WHERE id=?', (message_id,)).fetchone()
-            if row and row['kind'] != 'superseded':
-                metadata = {**json.loads(row['metadata']), **outcome}
-                ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?',
-                                (json.dumps(metadata, ensure_ascii=False), message_id))
-            run = ws.conn.execute('SELECT result FROM web_runs WHERE id=?', (run_id,)).fetchone()
-            if run and not json.loads(run['result']).get('source_removed'):
-                ws.conn.execute('UPDATE web_runs SET result=? WHERE id=?',
-                    (json.dumps({**json.loads(run['result']), **outcome}, ensure_ascii=False), run_id))
+            _store_audit(ws,run_id,message_id,outcome)
     except Exception:
-        # The already-committed answer remains complete if optional audit
-        # persistence fails (e.g. shutdown or a transient local DB error).
-        pass
+        pass  # An audit cannot fail or replace an already delivered reply.
 
+
+def notebook_status(app, ws, item, ids):
+    visible={}
+    for message_id in ids:
+        if message_id<=item['context_after']:
+            continue
+        row=ws.conn.execute("""SELECT metadata FROM messages WHERE id=? AND conversation_id=?
+            AND role='assistant' AND coalesce(kind,'') NOT IN ('superseded','error','cancelled')""",
+            (message_id,item['conversation_id'])).fetchone()
+        if not row:
+            continue
+        metadata=json.loads(row['metadata'])
+        state=metadata.get('paper_notes_status')
+        if not state:
+            continue
+        run=metadata.get('run_id')
+        if state=='pending' and run not in app.workers and 'notebook:'+str(run) not in app.workers:
+            state='error'
+        visible[str(message_id)]={'paper_notes_status':state,
+            'paper_notes':metadata.get('paper_notes',[]),'paper_reading_updates':metadata.get('paper_reading_updates',[])}
+    return visible
+
+
+def retry_notebook(app, item_id, message_id):
+    from lodestar.web import paper_notes
+    from lodestar.web.server import Conflict
+    if type(message_id) is not int or message_id<1:
+        raise ValueError('消息编号无效')
+    with app.lock,app.workspace() as ws,ws.conn:
+        if app.closing:
+            raise Conflict('服务正在关闭')
+        item=app.item(ws,item_id)
+        result=notebook_status(app,ws,item,[message_id]).get(str(message_id))
+        if not result or result['paper_notes_status']=='no_relevant_notes':
+            raise LookupError('此轮没有可重新整理的学习记录')
+        if result['paper_notes_status'] not in ('error','cancelled'):
+            return result
+        row=ws.conn.execute('SELECT content,metadata FROM messages WHERE id=?',(message_id,)).fetchone()
+        metadata=json.loads(row['metadata'])
+        run_id=metadata.get('run_id')
+        run=ws.conn.execute("SELECT result FROM web_runs WHERE id=? AND item_id=? AND status='completed'",
+                            (run_id,item_id)).fetchone()
+        if not run:
+            raise Conflict('这条回答的运行记录已失效')
+        cfg=app.config_for(item)
+        if cfg.model_calls_disabled and cfg.llm_mode!='mock':
+            raise Conflict('模型调用已暂停')
+        if model_health.view(ws.conn,cfg,[cfg.model])['current_blocked']:
+            raise Conflict('当前模型暂不可用，请先检查模型设置')
+        frozen=ws.conn.execute('SELECT * FROM paper_notebook_audits WHERE message_id=? AND run_id=?',(message_id,run_id)).fetchone()
+        if frozen:
+            packet=json.loads(frozen['packet'])
+            sources=json.loads(frozen['sources'])
+        else:
+            # Older failed audits have no frozen reading versions or excerpts.
+            packet=paper_notes.prepare(ws,item,json.loads(run['result']),message_id)
+            sources=[]
+            if packet:
+                for paper in packet['papers']:
+                    paper['study_revision']=-1
+        pair=paper_notes._current(ws,packet) if packet else None
+        if not pair:
+            raise Conflict('原始问题或回答已变更，无法重新整理')
+        user,answer=pair
+        key='notebook:'+run_id
+        signal=threading.Event()
+        def work():
+            llm=None
+            try:
+                with app.workspace(cfg) as owned:
+                    try:
+                        if signal.is_set() or app.closing:
+                            raise Conflict('服务正在关闭')
+                        llm=app.llm_factory(cfg)
+                        if isinstance(llm,LLMClient):
+                            llm.cancel_signal=signal
+                        _record_reply_exposure(app,owned,llm,item,run_id,message_id,user['content'],
+                                               answer['content'],sources,signal,discussion=packet,retry=True)
+                    except Exception:
+                        with app.lock, owned.conn:
+                            _store_audit(owned,run_id,message_id,{'paper_notes_status':'error'})
+            finally:
+                with app.lock:
+                    app.workers.pop(key,None)
+                    app.cancel_signals.pop(key,None)
+                if llm is not None:
+                    llm.close()
+        pending={'paper_notes_status':'pending','paper_notes':[],'paper_reading_updates':[]}
+        _store_audit(ws,run_id,message_id,pending)
+        ws.conn.commit()  # The worker must see the pending transition before reading.
+        worker=threading.Thread(target=work,daemon=True)
+        app.workers[key]=worker
+        app.cancel_signals[key]=signal
+        try:
+            worker.start()
+        except RuntimeError:
+            app.workers.pop(key,None)
+            app.cancel_signals.pop(key,None)
+            _store_audit(ws,run_id,message_id,{'paper_notes_status':'error'})
+            return {'paper_notes_status':'error'}
+        return pending

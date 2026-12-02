@@ -23,16 +23,30 @@ test('short action labels retain the full question and accept harmless trailer s
   assert.equal(result.answer,'具体回答。');assert.equal(result.items[0].label,'做个最小实验');
   const html=nextStepsHTML(result.items,42);
   assert.ok(html.includes('data-next-prompt="请针对当前的 KV cache 方案'));
-  assert.ok(html.includes('>做个最小实验</span>'));assert.ok(!html.includes('你还可以继续问'));
+  assert.ok(html.includes('>做个最小实验</strong>'));
+  assert.ok(html.includes('class="next-steps-label" aria-hidden="true">接下来可以'));
+  assert.ok(html.includes('<small class="next-step-detail">请针对当前的 KV cache 方案'));
   assert.equal(nextStepsHTML(undefined,42),'');
 });
 test('suggestion markup is escaped, duplicates bounded, and invalid labels fall back to prompts',()=>{
   const items=[{label:'<img src=x>',prompt:'请解释这个方法。'},{label:'a'.repeat(33),prompt:'请设计验证实验。'},{prompt:'请比较备选方案。'},{prompt:'请解释这个方法。'}];
   const html=nextStepsHTML(items,'" onload="bad');
-  assert.equal((html.match(/data-next-prompt=/g)||[]).length,2);
+  assert.equal((html.match(/data-next-prompt=/g)||[]).length,3);
   assert.ok(!html.includes('<img'));assert.ok(html.includes('&lt;img'));
-  assert.ok(html.includes('>请设计验证实验。</span>'));
+  assert.ok(html.includes('>请设计验证实验。</strong>'));
   assert.ok(!html.includes('data-id="" onload='));
+});
+test('bare generic questions do not show and a specific question can stand on its own',()=>{
+  const generic=[{prompt:'请举个具体例子。'},{prompt:'看看适用边界'}];
+  assert.equal(nextStepsHTML(generic,42),'');
+  const prompt='强化学习的奖励算标签吗？';
+  const html=nextStepsHTML([...generic,{label:'比较关键区别',prompt}],42);
+  assert.equal((html.match(/data-next-prompt=/g)||[]).length,1);
+  assert.ok(html.includes(`>${prompt}</strong>`));
+  assert.ok(!html.includes('next-step-detail'));
+});
+test('hides the model presentation block while the answer streams',()=>{
+  assert.equal(visibleAnswer('正文。\n\n### 下一步按钮：\n1. 看实'), '正文。');
 });
 test('a protocol example inside code stays answer data; a trailer after closed code works',()=>{
   const trailer='<!--lodestar-followups:{"items":[{"prompt":"请解释后续方案。"}]}-->';

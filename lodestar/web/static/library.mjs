@@ -4,7 +4,7 @@ import {mountDiagrams} from './diagrams.mjs';
 import {selectPaperTab,paperViewState,restorePaperView,paperTabKey,paperCitation} from './paper-detail.mjs';
 import {editInlineNote,readPaperDraft} from './paper-note-editor.mjs';
 import { initializeNavigation, showFormError, clearFormError, revealDetail, hideDetail } from './navigation.mjs';
-import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML, paperEvidenceHTML} from './paper-study.mjs';
+import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML, paperEvidenceHTML, clipHTML} from './paper-study.mjs';
 if(location.pathname==='/memory' && ['papers','learning'].includes(new URLSearchParams(location.search).get('tab')))history.replaceState(null,'','/papers'+location.search);
 initializeNavigation();
 const $ = s => document.querySelector(s);
@@ -102,7 +102,7 @@ async function load() {
     renderRows();
   } catch(error) { if(version===epoch) { $('#list-summary').textContent='读取失败'; notice(error.message); } }
 }
-function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);url.searchParams.delete('paper');url.searchParams.delete('topic');history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
+function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);for(const key of ['paper','topic','note','clip'])url.searchParams.delete(key);history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
 async function openProject(id) {
   selected=Number(id); renderRows();
   const expected=selected;
@@ -132,6 +132,7 @@ function syncStudySave(form){
 function renderPaper(value,view){
   $('#entry-detail').innerHTML=paperDetail(value);restorePaperView($('#entry-detail'),view);
   markPaperDrafts(value.paper.id);syncStudySave($('#paper-study-form'));mountDiagrams($('#entry-detail'));revealDetail();
+  watchClips();
   if(view?.paperId===String(value.paper.id)&&Number.isFinite(view.scrollTop))$('.library-scroll').scrollTop=view.scrollTop;
 }
 function markPaperDrafts(id){
@@ -140,6 +141,32 @@ function markPaperDrafts(id){
   }
 }
 function showingPaper(id){return mode==='papers'&&selected===id&&$('.library-scroll').classList.contains('detail-visible');}
+let clipTimer;
+const clipPath=id=>'/api/paper-excerpt?id='+Number(id);
+function refreshClip(value){
+  if(!showingPaper(value.paper_id))return;
+  const node=document.getElementById('paper-clip-'+value.id);
+  if(!node)return;
+  const expanded=node.open;
+  const focused=node.contains(document.activeElement);
+  node.outerHTML=clipHTML(value);
+  const next=document.getElementById('paper-clip-'+value.id);
+  next.open=expanded;
+  if(focused)next.querySelector('summary').focus({preventScroll:true});
+  detail.clips=detail.clips.map(clip=>clip.id===value.id?value:clip);
+  markPaperDrafts(value.paper_id);mountDiagrams(next);
+}
+function watchClips(){
+  clearTimeout(clipTimer);
+  const paper=selected, clips=(detail?.clips||[]).filter(clip=>clip.status==='pending');
+  if(!showingPaper(paper)||!clips.length)return;
+  clipTimer=setTimeout(async()=>{
+    const values=await Promise.allSettled(clips.map(clip=>api(clipPath(clip.id))));
+    if(!showingPaper(paper))return;
+    for(const result of values)if(result.status==='fulfilled'&&result.value.status!=='pending')refreshClip(result.value);
+    watchClips();
+  },1600);
+}
 async function openPaperNote(button) {
   const paperId=selected, target=button.dataset.editPaperNote;
   if(!showingPaper(paperId))return;
@@ -169,21 +196,26 @@ async function openPaperNote(button) {
     host.scrollIntoView({block:'nearest'});
     return;
   }
+  const clipId=target.startsWith('clip:')?Number(target.slice(5)):0;
   const topicId=Number(target);
   button.disabled=true;
   try {
-    const note=await api('/api/paper-discussions?'+new URLSearchParams({paper:String(paperId),topic:String(topicId)}));
+    const note=await api(clipId?clipPath(clipId):'/api/paper-discussions?'+new URLSearchParams({paper:String(paperId),topic:String(topicId)}));
     if(!showingPaper(paperId)||!button.isConnected)return;
     const host=button.closest('.paper-discussion').querySelector('[data-note-content]');
     editInlineNote(host,button,note.note,async body=>{
       if(pending)throw new Error('正在保存其他修改，请稍后重试');
       pending=true;
       try{
-        const saved=await api('/api/paper-discussions',{paper_id:paperId,topic_id:topicId,version:note.edit_version,body});
+        const saved=clipId?await api('/api/paper-excerpt',{action:'edit',id:clipId,revision:note.revision,note:body}):
+          await api('/api/paper-discussions',{paper_id:paperId,topic_id:topicId,version:note.edit_version,body});
         if(showingPaper(paperId)){
-          detail.discussions.notes=detail.discussions.notes.map(old=>old.id===saved.id ? saved : old);
-          const evidence=button.closest('.paper-discussion')?.querySelector('.paper-note-evidence');
-          if(evidence)evidence.innerHTML=paperEvidenceHTML(saved);
+          if(clipId)detail.clips=detail.clips.map(old=>old.id===saved.id?saved:old);
+          else{
+            detail.discussions.notes=detail.discussions.notes.map(old=>old.id===saved.id ? saved : old);
+            const evidence=button.closest('.paper-discussion')?.querySelector('.paper-note-evidence');
+            if(evidence)evidence.innerHTML=paperEvidenceHTML(saved);
+          }
           toast('笔记已保存');
         }
         return saved.note;
@@ -192,7 +224,7 @@ async function openPaperNote(button) {
   } catch(exc) { if(showingPaper(paperId))notice(exc.message); }
   finally { button.disabled=false; }
 }
-async function openPaper(id,view=paperViewState($('#entry-detail')),topicId=null) {
+async function openPaper(id,view=paperViewState($('#entry-detail')),topicId=null,{personal=false,clipId=null}={}) {
   selected=Number(id); detail=records.find(p=>p.id===selected); renderRows();
   const expected=selected;
   try {
@@ -204,17 +236,25 @@ async function openPaper(id,view=paperViewState($('#entry-detail')),topicId=null
     if(selected!==expected) return;
     detail=result;
     renderPaper(result,view);
-    const topic=topicId&&document.getElementById('paper-note-'+topicId);
-    if(topic){
+    const topic=topicId&&document.getElementById('paper-note-'+topicId),clip=clipId&&document.getElementById('paper-clip-'+clipId);
+    if(topic||clip){
       selectPaperTab($('#entry-detail'),'notes');
-      topic.open=true;
-      topic.scrollIntoView({block:'nearest'});
-      topic.querySelector('summary')?.focus({preventScroll:true});
+      const target=topic||clip;
+      target.open=true;
+      target.scrollIntoView({block:'nearest'});
+      target.querySelector('summary')?.focus({preventScroll:true});
+    }else if(personal){
+      selectPaperTab($('#entry-detail'),'notes');
+      const note=$('#paper-personal-note');
+      note?.scrollIntoView({block:'nearest'});
+      note?.querySelector('h3').focus({preventScroll:true});
     }
     if(isPaperPage){
       const url=new URL(location.href);
       url.searchParams.set('paper',String(selected));
       if(topic)url.searchParams.set('topic',String(topicId));else url.searchParams.delete('topic');
+      if(clip&&!topic)url.searchParams.set('clip',String(clipId));else url.searchParams.delete('clip');
+      if(personal&&!topic&&!clip)url.searchParams.set('note','mine');else url.searchParams.delete('note');
       history.replaceState(null,'',url);
     }
   } catch(error) { if(selected===expected) notice(error.message); }
@@ -331,6 +371,16 @@ $('#entry-detail').onclick=async event=>{
   const button=event.target.closest('button'); if(!button || pending) return;
   if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
   if(button.dataset.editPaperNote)return openPaperNote(button);
+  if(button.dataset.retryClip){
+    button.disabled=true;
+    try{
+      const clip=await api('/api/paper-excerpt',{action:'retry',id:Number(button.dataset.retryClip)});
+      if(clip.message)toast(clip.message);
+      refreshClip(clip);watchClips();
+    }catch(error){notice(error.message);}
+    finally{button.disabled=false;}
+    return;
+  }
   if(button.dataset.discussionBefore){
     const paper=selected,cursor=button.dataset.discussionBefore;button.disabled=true;
     try{const packet=await api('/api/paper-discussions?paper='+paper+'&before='+cursor);if(selected!==paper||!button.isConnected)return;packet.notes=packet.notes.filter(note=>!document.getElementById('paper-note-'+note.id));button.insertAdjacentHTML('beforebegin',discussionNotesHTML(packet));button.remove();markPaperDrafts(paper);mountDiagrams($('#paper-discussions'));}
@@ -541,7 +591,7 @@ if(isProjects) {
   $('#status-filter').innerHTML='<option value="">所有状态</option><option value="active">进行中</option><option value="idea">构想中</option><option value="paused">已暂停</option><option value="archived">已归档</option>';
   $('#library-boundary').textContent='Git 工作区与项目资料不是个人记忆。导入不会运行代码或自动授予模型读取权限；仅显式批准的说明、README 与文件片段可按需外发。项目工作区不包含在 Web 数据库备份中，请单独备份本地未推送提交。';
 } else configureMode();
-try { await refreshLibrary(); tabs(); await load(); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper')),undefined,Number(params.get('topic'))||null); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
+try { await refreshLibrary(); tabs(); await load(); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper')),undefined,Number(params.get('topic'))||null,{personal:params.get('note')==='mine',clipId:Number(params.get('clip'))||null}); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
 
 let filePacket=null,fileProject=null;
 async function openFiles() {

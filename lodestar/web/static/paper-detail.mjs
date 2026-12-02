@@ -103,7 +103,7 @@ function citationMetrics(impact){
 export function paperDetail(value){
  const p=value.paper,links=paperLinks(p);
  const meta=(p.authors?.length?[p.authors.join(' · '),p.venue]:[p.venue]).filter(Boolean).join(' · ');
- const count=Number(value.discussions?.total||0);
+ const count=Number(value.discussions?.total||0)+(value.clips?.length||0);
  return `<div class="paper-detail" data-paper-id="${Number(p.id)}">
   <header class="paper-detail-heading"><h2>${esc(p.title)}</h2>${meta?`<p class="paper-byline">${esc(meta)}</p>`:''}
    <div class="paper-primary-actions"><button type="button" class="primary" data-action="use-paper">继续学习</button>${links.length?`<a class="secondary" href="${esc(links[0])}" target="_blank" rel="noopener noreferrer">打开原文 ↗</a>`:''}</div>

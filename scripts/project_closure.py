@@ -1,5 +1,4 @@
 """Synthetic project fixtures for Q06 and bounded proposal acceptance only."""
-import json
 from lodestar import project_workspaces as git
 from lodestar.web import project_files
 

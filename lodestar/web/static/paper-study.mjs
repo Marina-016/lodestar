@@ -28,15 +28,6 @@ const evidenceFields=[['paper_quote','原文依据'],['explanation_quote','讲�
 function evidenceValue(raw){
  try{return typeof raw==='string'?JSON.parse(raw):raw;}catch{return raw;}
 }
-export function observationText(raw){
- const value=evidenceValue(raw);
- if(value && typeof value==='object'){
-  if(typeof value.content==='string')return value.content;
-  const known=evidenceFields.filter(([key])=>typeof value[key]==='string').map(([key,label])=>label+'：'+value[key]);
-  return known.join('\n\n');
- }
- return String(value??'');
-}
 export function observationHTML(raw){
  const value=evidenceValue(raw);
  if(value && typeof value==='object'){
@@ -75,10 +66,20 @@ export function discussionNotesHTML(packet={notes:[],total:0},{markLatest=false}
  ${n.edit_version?`<button type="button" class="subtle" data-edit-paper-note="${Number(n.id)}">编辑笔记</button>`:''}</div>
  <div class="answer discussion-note-content" data-note-content>${markdown(n.note)}</div><footer class="paper-note-source"><div class="paper-note-evidence">${paperEvidenceHTML(n)}</div><div class="paper-note-refs">${noteSources(n)}${n.user_quote?`<details><summary>我的理解与疑问</summary><p>${esc(n.user_quote)}</p></details>`:''}</div></footer></div></details>`).join('')}</div>${packet.next_before?`<button type="button" class="subtle" data-discussion-before="${Number(packet.next_before)}">更早的笔记</button>`:''}`;
 }
+export function clipHTML(clip){
+ const id=Number(clip.id), ready=clip.status==='ready';
+ const title=ready?clip.title:clip.status==='pending'?'LOLO 正在整理':'摘录待整理';
+ return `<details id="paper-clip-${id}" class="paper-discussion"><summary><div class="paper-discussion-heading"><strong>${esc(title)}</strong><div class="paper-discussion-meta"><time>${esc(timestampLabel(clip.created_at))}</time></div></div></summary>
+  <div class="paper-discussion-body">${ready?`<div class="paper-topic-tools"><button type="button" class="subtle" data-edit-paper-note="clip:${id}">编辑笔记</button></div><div class="answer discussion-note-content" data-note-content>${markdown(clip.note)}</div>`:
+  clip.status==='pending'?'<p class="fineprint">摘录已保留，整理好后会显示在这里。</p>':`<button type="button" class="secondary" data-retry-clip="${id}">让 LOLO 整理</button>`}
+  <footer class="paper-note-source"><details class="paper-clip-selection"><summary>查看选段</summary><p>${esc(clip.selection)}</p></details><a class="text-link" href="/history?item=${encodeURIComponent(clip.item_id)}&amp;message=${Number(clip.message_id)}">查看原对话 ↗</a></footer></div></details>`;
+}
 export function studyPanel(value){
- const s=value.paper.study,discussions=value.discussions||{notes:[],total:0};
- return `${discussions.total?`<div id="paper-discussions">${discussionNotesHTML(discussions,{markLatest:true})}</div>`:'<div class="paper-notes-empty"><strong>还没有讨论笔记</strong><p>有值得复习的新内容时，lolo 会整理到这里。</p></div>'}
- ${s?`<section class="paper-personal-note"><div class="paper-section-heading"><h3>我的笔记</h3><button type="button" class="subtle" data-edit-paper-note="personal">${s.note?'编辑笔记':'写笔记'}</button></div><div class="answer" data-note-content>${markdown(s.note)}</div></section>`:''}`;
+ const s=value.paper.study,discussions=value.discussions||{notes:[],total:0},clips=value.clips||[];
+ return `${discussions.total||clips.length?`<div id="paper-discussions">
+ ${clips.length?`<div class="paper-discussion-list paper-clips">${clips.map(clipHTML).join('')}</div>`:''}
+ ${discussions.total?discussionNotesHTML(discussions,{markLatest:!clips.length}):''}</div>`:'<div class="paper-notes-empty"><strong>还没有讨论笔记</strong><p>有值得复习的新内容时，lolo 会整理到这里。</p></div>'}
+ ${s?`<section class="paper-personal-note" id="paper-personal-note"><div class="paper-section-heading"><h3 tabindex="-1">我的笔记</h3><button type="button" class="subtle" data-edit-paper-note="personal">${s.note?'编辑笔记':'写笔记'}</button></div>${s.note?'':'<p class="fineprint">写下自己的理解、疑问和想法。</p>'}<div class="answer" data-note-content>${markdown(s.note)}</div></section>`:''}`;
 }
 export function studyEditor(value){
  const s=value.paper.study;if(!s)return '';

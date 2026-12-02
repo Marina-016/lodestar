@@ -103,6 +103,23 @@ class DialogueTests(unittest.TestCase):
         body,items=_answer_and_suggested_prompts(code+'\n'+trailer)
         self.assertEqual(body,code);self.assertEqual(items[0]['label'],'例子')
 
+    def test_explicit_prose_followups_reuse_only_the_models_final_questions(self):
+        from lodestar.agent.dialogue import _answer_and_suggested_prompts
+        body = '批量大小和 KV cache 都可能影响推理速度。'
+        invitation = '要不要下一步具体算一下：KV cache 在 8GB 下大概占多少显存？'
+        self.assertEqual(_answer_and_suggested_prompts(body+'\n\n'+invitation),
+                         (body, [{'prompt':'KV cache 在 8GB 下大概占多少显存？'}]))
+        choices = ('## 两个可以往下查的问题\n\n'
+                   '1. **消融实验里批量大小的范围是多少？**（先确认实验设置。）\n\n'
+                   '2. **关闭 KV cache 后首 token 延迟变了多少？** 同样的批量下需要看耗时。\n\n'
+                   '要我顺着这两个问题找实验设置和数字吗？')
+        self.assertEqual(_answer_and_suggested_prompts(body+'\n\n---\n\n'+choices),
+                         (body, [{'prompt':'消融实验里批量大小的范围是多少？'},
+                                 {'prompt':'关闭 KV cache 后首 token 延迟变了多少？'}]))
+        for text in (body+'\n\n1. 关闭 KV cache 后首 token 延迟变了多少？',
+                     body+'\n\n如果还想继续，随时问我。', '```text\n'+body+'\n'+invitation):
+            self.assertEqual(_answer_and_suggested_prompts(text),(text,[]))
+
     def test_explicit_fresh_request_prefetches_current_sources_without_creating_memory(self):
         self.llm.dialogue_step.return_value = answer('本轮答案。')
         source = {'url': 'https://openai.com/news', 'title': 'Official release',

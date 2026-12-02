@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {observationText,discussionNotesHTML,paperEvidenceHTML} from '../lodestar/web/static/paper-study.mjs';
+import {discussionNotesHTML,paperEvidenceHTML} from '../lodestar/web/static/paper-study.mjs';
 import {paperDetail} from '../lodestar/web/static/paper-detail.mjs';
 import {tableMarkdown} from '../lodestar/web/static/paper-note-editor.mjs';
 import {markdown} from '../lodestar/web/static/markdown.mjs';
@@ -18,11 +18,11 @@ test('study notes, observations and origin identifiers cannot inject markup',()=
 
 test('a self-report correction is readable without promoting it to a demonstrated skill',()=>{
  const evidence=JSON.stringify({message_id:12,content:'我只看了摘要，还不会实现。',corrects:4});
- assert.equal(observationText(evidence),'我只看了摘要，还不会实现。');
- assert.equal(observationText('not JSON'),'not JSON');
  const html=studyPanel({paper:{study:{status:'read',mastery:'unknown',note:''},evidence_mastery:'unknown'},
-  evidence:[{technology:'缓存',method:'对齐',event:'self_report',evidence}],origins:[]});
+  evidence:[{technology:'缓存',method:'对齐',event:'self_report',evidence},
+   {technology:'缓存',event:'discussed',evidence:'旧版纯文本学习记录'}],origins:[]});
  assert.ok(html.includes('我只看了摘要，还不会实现。'));
+ assert.ok(html.includes('旧版纯文本学习记录'));
  assert.ok(html.includes('用户自述'));assert.match(html,/<dt>掌握程度<\/dt>[\s\S]*?data-rated="false"[^>]*>待验证/);
 });
 
@@ -54,7 +54,7 @@ test('a topic shows curated content with stable identity and folded sources inst
    note:'值得复习的比较表',user_state:'discussed',user_quote:'',item_id:'main',assistant_message_id:19,
    source_count:2,source_messages:[{item_id:'main',message_id:17},{item_id:'main',message_id:19}]}]});
  assert.ok(html.includes('id="paper-note-4"'));
- assert.ok(!html.includes('discussion-user')&&!html.includes('我的理解与疑问'));
+ assert.ok(!html.includes('我的理解与疑问'));
  assert.ok(html.includes('相关对话 · 2 条')&&html.includes('message=17')&&html.includes('message=19'));
  assert.doesNotMatch(html,/<details[^>]*\sopen(?:\s|>)/);
 });

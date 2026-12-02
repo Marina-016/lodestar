@@ -60,7 +60,7 @@ export function assistantHTML({text, error = false, id = "draft", receipts, mess
   const latestResponse = id !== "draft" && !isBusy && index >= 0
     && !laterMessages.some((entry) => entry.role === "user")
     && String(latestAssistant?.id) === String(id);
-  const followups=latestResponse&&!error&&!['error','cancelled'].includes(message.kind)
+  const followups=latestResponse&&!retired&&!error&&!['error','cancelled'].includes(message.kind)
     ? nextStepsHTML(message.metadata?.suggested_prompts,id) : '';
   const retry = latestResponse ? `<button class="subtle retry-answer" data-id="${esc(id)}" title="重新生成这条回答">${icon("retry")}<span>重新生成</span></button>` : "";
   const resume = latestResponse && canContinue(message, historyAfter) ? `<button class="subtle continue-answer" data-id="${esc(id)}" title="保留已有内容，在这条回答里接着写">${icon("arrow")}<span>继续生成</span></button>` : '';

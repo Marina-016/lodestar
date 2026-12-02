@@ -32,7 +32,7 @@ python scripts/check_engineering_docs.py
 python -X utf8 -m scripts.eval_workspace --scenario quality
 ```
 
-`eval_workspace` 使用全新数据目录和明确的夹具，默认不调用真实模型。`quality` 离线场景复用固定工具脚本，实际经过搜索、阅读、发表查询及 HTTP 持久化，不以模拟模型的一句承诺替代工具执行。QF-1 是合成材料，公开论文快照是保存的样本；两者都须在报告中标记，参考答案不能混入模型输入。其他可选参数以命令 `--help` 为准。
+`eval_workspace` 使用全新数据目录和明确的夹具，默认不调用真实模型。`quality` 离线场景复用固定工具脚本，固定对话时钟和证据核对时间，实际经过搜索、阅读、发表查询及 HTTP 持久化。QF-1 是合成材料，公开论文快照是保存的样本；两者都须在报告中标记，参考答案不能混入模型输入。其他可选参数以命令 `--help` 为准。
 
 ## 人工验收卡
 

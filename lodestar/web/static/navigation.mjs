@@ -14,7 +14,8 @@ export function initializeNavigation() {
   const reopen = document.querySelector('#sidebar-reopen');
   if (!reopen || sidebar.dataset.bound) return;
   sidebar.dataset.bound='true';
-  initializeRetrievalStatus({showDetails:location.pathname==='/engineering'});
+  const path=location.pathname;
+  initializeRetrievalStatus({visible:['/','/papers','/engineering'].includes(path),showDetails:path==='/engineering'});
   let animationTimer,contentMotion;
   const content=document.querySelector('main');
   const desktop = matchMedia('(min-width: 761px)');
@@ -190,7 +191,7 @@ export function revealDetail() {
     event.stopPropagation();
     hideDetail({restore:true});
     if(location.pathname==='/papers') {
-      const url=new URL(location.href);url.searchParams.delete('paper');url.searchParams.delete('topic');history.replaceState(null,'',url);
+      const url=new URL(location.href);for(const key of ['paper','topic','note','clip'])url.searchParams.delete(key);history.replaceState(null,'',url);
     }
     const row=document.querySelector('#entry-list .selected') || document.querySelector('#entry-list .library-row');
     row?.focus({preventScroll:true});

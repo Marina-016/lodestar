@@ -16,6 +16,7 @@ import { impactReference } from "./impact.mjs";
 import { waitingHTML, updateWaiting, answerBody, canContinue } from "./response-ui.mjs";
 import { initializeLocalWork } from "./local-work.mjs";
 import { initializeTermHelp } from "./term-help.mjs";
+import { initializePaperExcerpts } from './paper-excerpts.mjs';
 import { $, icon } from './ui.mjs';
 import { initializeModelSettings } from './model-settings.mjs';
 import { initializeContextPanel } from './context-panel.mjs';
@@ -49,7 +50,8 @@ let requestedPaperId = Number(initialQuery.get('paper')) || null;
 let requestedMessageId = Number(initialQuery.get('message')) || null;
 const agenda=initializeAgenda({api,notify:toast,getItemId:()=>itemId,closeNavigation,onContext:packet=>{if(state)state.agenda=packet;}});
 const localWork=initializeLocalWork({api,getContext:()=>({itemId,active:!!activeRun||!!state?.run&&["queued","running","cancelling"].includes(state.run.status)}),notify:toast});
-const termHelp=initializeTermHelp({api,getContext:()=>({itemId,messages:state?.messages||[],configuration:state?.configuration,activeRun}),quote:insertQuote});
+const recordExcerpt=initializePaperExcerpts({api,notify:toast});
+const termHelp=initializeTermHelp({api,getContext:()=>({itemId,messages:state?.messages||[],configuration:state?.configuration,activeRun}),quote:insertQuote,record:recordExcerpt});
 const chatBoundary = initializeChatBoundaryPreview({element:$('#new-chat-preview'),
   getContext:()=>({previous:state?.messages.at(-1),itemId,
     busy:busy()||['queued','running','cancelling'].includes(state?.run?.status)||['pending','starting'].includes(state?.followup?.status)}),
@@ -126,11 +128,16 @@ async function api(path, body) {
   if (!response.ok) throw new Error(data.error || "请求未完成");
   return data;
 }
-function toast(message) {
-  $("#toast").textContent = message;
-  $("#toast").hidden = false;
+function toast(message,action) {
+  const notice=$("#toast");
+  notice.textContent = message;
+  if(action?.href){
+    const link=document.createElement('a');link.href=action.href;link.textContent=action.label;
+    notice.append(' ',link);
+  }
+  notice.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => ($("#toast").hidden = true), 4500);
+  toastTimer = setTimeout(() => (notice.hidden = true), action?.href ? 8000 : 4500);
 }
 function setStatus(text, busy = false) {
   companion.status(text, busy);

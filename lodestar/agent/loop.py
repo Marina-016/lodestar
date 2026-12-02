@@ -9,7 +9,6 @@ import sys
 from typing import Optional
 
 from lodestar import brief as brief_mod
-from lodestar import prompts
 from lodestar.agent import (assessor as assessor_mod, novelty as novelty_mod,
                                 planner as planner_mod, queries as queries_mod,
                                 reranker as reranker_mod, synthesizer as synthesizer_mod)

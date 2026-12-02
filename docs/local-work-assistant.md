@@ -49,7 +49,7 @@ HTML 预览隔离运行且禁止联网、表单提交和顶部导航；源码检
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/local_files.py`、`lodestar/web/local_commands.py`、`lodestar/web/local_command_worker.py`、`lodestar/web/local_artifacts.py`、`lodestar/web/local_tools.py`、`lodestar/web/artifact_review.py`、`lodestar/web/static/local-work.mjs` |
+| 实现 | `lodestar/web/local_files.py`、`lodestar/web/local_commands.py`、`lodestar/web/local_command_worker.py`、`lodestar/web/local_artifacts.py`、`lodestar/web/local_tools.py`、`lodestar/web/artifact_review.py`、`lodestar/web/static/local-work.mjs`、`lodestar/web/static/local-work.css` |
 | 回归 | `tests/test_local_work.py`、`tests/test_runtime_receipts.py`、`tests/local_work_ui.test.mjs` |
 
 继续阅读：[对话 Harness](dialogue-harness.md)、[项目与资料](projects-design.md)。

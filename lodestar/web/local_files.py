@@ -1,6 +1,6 @@
 """Explicit per-conversation workspaces and recoverable local file changes."""
 from __future__ import annotations
-import difflib,fnmatch,hashlib,json,os,re,stat,tempfile,uuid
+import difflib,hashlib,os,re,stat,tempfile,uuid
 from datetime import datetime,timezone
 from pathlib import Path,PurePosixPath
 

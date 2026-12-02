@@ -26,10 +26,11 @@ export function explanationHTML(value){
   const url=safeUrl(value.source_url),full=value.full_name?`<p class="term-full-name">${esc(value.full_name)}</p>`:'';
   return `${full}${value.chinese_name?`<p class="term-chinese-name">${esc(value.chinese_name)}</p>`:''}${value.explanation?`<p class="term-definition">${esc(value.explanation)}</p>`:''}${value.example?`<div class="term-example"><span>举个例子</span><p>${esc(value.example)}</p></div>`:''}${value.caveat?`<p class="term-caveat">${esc(value.caveat)}</p>`:''}${url?`<a class="term-source" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="查看释义来源">来源 ↗</a>`:''}`;
 }
-export function initializeTermHelp({api,getContext,quote}){
+export function initializeTermHelp({api,getContext,quote,record}){
   const toolbar=document.querySelector('#selection-tools'),quoteButton=document.querySelector('#quote-selection');
+  const saveButton=document.querySelector('#save-selection');
   const card=document.createElement('section');card.id='term-help';card.className='term-help';card.hidden=true;card.tabIndex=-1;card.setAttribute('role','dialog');card.setAttribute('aria-modal','false');card.setAttribute('aria-labelledby','term-help-title');
-  card.innerHTML='<header><h3 id="term-help-title"></h3><div class="term-card-actions"><button type="button" class="term-quote" aria-label="引用这个词">引用</button><button type="button" class="term-close" aria-label="关闭词语解释"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M4 12l8-8"/></svg></button></div></header><div class="term-help-body" aria-live="polite"></div>';
+  card.innerHTML='<header><h3 id="term-help-title"></h3><div class="term-card-actions"><button type="button" class="term-quote" aria-label="引用这个词">引用</button><button type="button" class="term-quote term-record">记到笔记</button><button type="button" class="term-close" aria-label="关闭词语解释"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M4 12l8-8"/></svg></button></div></header><div class="term-help-body" aria-live="polite"></div>';
   document.body.append(card);
   const body=card.querySelector('.term-help-body'),cache=new Map(),failures=new Map();
   let selected=null,opened=null,job=null,poll=null,epoch=0,frame=null,currentItem='',request=null,dwell=null,leave=null,dragging=false,candidate=null,lastJob=null,shown='',dismissedSelection='';
@@ -57,6 +58,7 @@ export function initializeTermHelp({api,getContext,quote}){
     const active=context().activeRun,streaming=active&&['queued','running','cancelling'].includes(active.status)&&Number(active.continue_message_id)===messageId;
     return {text,messageId:Number.isSafeInteger(messageId)&&messageId>0&&message&&!streaming?messageId:null,item:context().itemId,
       configuration:JSON.stringify(context().configuration),context_hint:(para?.textContent||'').slice(0,1800),rect:{left:rect.left,top:rect.top,bottom:rect.bottom},trigger,
+      uiOnly:Boolean(node.closest('.response-notice,.response-wait')),
       signature:message?JSON.stringify([message.content,message.kind,message.metadata?.partial_answer]):''};
   }
   function visible(rect){const area=document.querySelector('#scroll-area')?.getBoundingClientRect();return (rect.width||rect.height)&&rect.bottom>=0&&rect.top<=innerHeight&&(!area||rect.bottom>=area.top&&rect.top<=area.bottom);}
@@ -107,6 +109,7 @@ export function initializeTermHelp({api,getContext,quote}){
     if(!value?.messageId||!explainable(value.text))return;
     if(same(opened,value)){clearTimeout(leave);return;}
     close();opened=value;hideToolbar();card.querySelector('h3').textContent=value.text;card.hidden=false;
+    card.querySelector('.term-record').hidden=value.uiOnly;
     // Hover never moves keyboard focus or changes the user's selection/draft.
     const local=cached(value)||glossaryLookup(value.text,value.context_hint);
     if(local){remember(value,local);render(explanationHTML(local));return;}
@@ -126,6 +129,8 @@ export function initializeTermHelp({api,getContext,quote}){
     if(opened)close();
     selected=value;
     // Quoting is available immediately, including while auto-explanation waits.
+    saveButton.hidden=!value.messageId||Boolean(value.uiOnly);
+    toolbar.querySelector('.selection-divider').hidden=saveButton.hidden;
     toolbar.hidden=false;
     position(toolbar,value.rect);
     if(cacheKey(value)===dismissedSelection)return;
@@ -161,6 +166,14 @@ export function initializeTermHelp({api,getContext,quote}){
   }
   quoteButton.addEventListener('click',()=>quoteTarget(selected));
   card.querySelector('.term-quote').addEventListener('click',()=>quoteTarget(opened));
+  function recordTarget(value){
+    if(!value?.messageId||value.uiOnly)return;
+    clear();
+    window.getSelection()?.removeAllRanges();
+    record({item:value.item,message_id:value.messageId,selection:value.text});
+  }
+  saveButton.addEventListener('click',()=>recordTarget(selected));
+  card.querySelector('.term-record').addEventListener('click',()=>recordTarget(opened));
   function dismiss(restoreQuote=true){
     const value=selectionData();
     dismissedSelection=value?cacheKey(value):'';

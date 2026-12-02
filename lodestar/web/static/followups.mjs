@@ -1,4 +1,5 @@
 import { escape as esc } from "./markdown.mjs";
+import { icon } from "./ui.mjs";
 
 // Optional response metadata emitted by the model. The host validates and stores
 // it; this copy also keeps an in-progress streaming trailer out of the answer.
@@ -44,16 +45,23 @@ export function visibleAnswer(text) {
   const parsed = splitModelFollowups(source);
   if (parsed.answer !== source) return parsed.answer;
   const start = source.search(INCOMPLETE_TRAILER);
-  return start === -1 || inCode(source,start) ? source : source.slice(0, start).trimEnd();
+  if(start!==-1&&!inCode(source,start))return source.slice(0,start).trimEnd();
+  const heading=source.match(/(?:^|\r?\n)[ \t]*(?:#{2,4}[ \t]+)?(?:\*\*)?下一步按钮[：:](?:\*\*)?[ \t]*(?:\r?\n|$)/u);
+  return heading&&heading.index>0&&!inCode(source,heading.index+1)?source.slice(0,heading.index).trimEnd():source;
 }
 
 export function storedFollowups(value) {
   return validatedItems({ items: value });
 }
 
+const GENERIC_QUESTION = /^(?:请\s*)?(?:继续|再讲讲|展开讲讲|(?:用例子说明|举(?:个|一个)?(?:具体)?例子|走一遍具体例子)(?:说明)?|核对原文(?:依据)?|比较关键区别|看(?:看|一下)适用边界|比较两条路线|继续落到下一步|核对关键依据)$/u;
 
 export function nextStepsHTML(value,id){
-  const items=storedFollowups(value).slice(0,2);
+  const items=storedFollowups(value).filter(({prompt})=>!GENERIC_QUESTION.test(prompt.replace(/[。？?！!]+$/u,'')));
   if(!items.length)return '';
-  return `<section class="next-steps" aria-label="推荐的下一步"><div class="next-steps-options">${items.map(step=>`<button type="button" class="next-step" data-id="${esc(id)}" data-next-prompt="${esc(step.prompt)}" title="${esc(step.prompt)}"><span class="next-step-prompt">${esc(step.label||step.prompt)}</span><span class="next-step-arrow" aria-hidden="true">↗</span></button>`).join('')}</div></section>`;
+  return `<section class="next-steps" aria-label="接下来可以"><span class="next-steps-label" aria-hidden="true">接下来可以</span><div class="next-steps-options">${items.map(({label,prompt})=>{
+    const title=label&&!GENERIC_QUESTION.test(label.replace(/[。？?！!]+$/u,''))?label:prompt;
+    const detail=title!==prompt?`<small class="next-step-detail">${esc(prompt)}</small>`:'';
+    return `<button type="button" class="next-step" data-id="${esc(id)}" data-next-prompt="${esc(prompt)}" title="${esc(prompt)}"><span class="next-step-copy"><strong class="next-step-prompt">${esc(title)}</strong>${detail}</span><span class="next-step-arrow" aria-hidden="true">${icon('arrow')}</span></button>`;
+  }).join('')}</div></section>`;
 }

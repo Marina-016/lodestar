@@ -196,15 +196,15 @@
 .discussion-note-content h1,.discussion-note-content h2{font-size:17px;line-height:1.6;margin:20px 0 10px}
 .discussion-note-content> :first-child{margin-top:0}
 .discussion-note-content pre{overflow:auto;max-width:100%}
-.discussion-user{margin:0 0 18px;padding-left:12px;border-left:2px solid var(--line-strong)}
-.discussion-user>span{font-size:11px;color:var(--muted)}
-.discussion-user>p{font-size:12px;line-height:1.8;color:var(--secondary);white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0 0}
 .paper-note-source,.paper-note-refs{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
 .paper-note-source{justify-content:space-between;margin-top:18px;border-top:1px solid var(--line);padding-top:12px;font-size:12px;color:var(--secondary)}
 .paper-note-evidence:has(details[open]){flex-basis:100%}
 .paper-note-refs:has(details[open]){flex-basis:100%}
 .paper-note-refs summary{cursor:pointer}
 .paper-personal-note{border-top:1px solid var(--line);padding-top:20px;margin-top:24px}
+.paper-clips+.paper-discussion-list{margin-top:10px}
+.paper-clip-selection summary{cursor:pointer}
+.paper-clip-selection p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75}
 .paper-notes-empty{padding:28px 18px;border:1px dashed var(--line-strong);border-radius:12px;text-align:center}
 .paper-notes-empty>strong{font-size:14px;font-weight:550}
 .paper-notes-empty>p{font-size:12px;line-height:1.8;color:var(--secondary);margin:10px 0 0}

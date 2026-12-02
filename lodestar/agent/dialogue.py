@@ -55,20 +55,32 @@ recall; briefly acknowledge the actual tool receipt without absolute guarantees.
 Do not expose memory ids, P0/P1/P2, tiers or revisions in normal conversation; the
 receipt opens the details if needed. Only discuss this bookkeeping when asked.
 """
-FOLLOWUP_POLICY = """After substantive work, offer one or two specific next-step buttons when they
-advance this user's current goal. Prefer an unfinished part, concrete comparison,
-example or bounded verification. Complete the answer first. Do not repeat the
-same invitation in prose, suggest generic filler, invent permission or claim work
-already ran. Omit buttons for greetings, acknowledgements, simple translations,
-requests to stop, or when no useful step remains.
-End with this small presentation block, outside code, in the user's language:
+FOLLOWUP_POLICY = """Follow-up buttons are optional. Answer the current request fully first.
+Default to no buttons, even after a long or technical answer. Use the latest user message
+and relevant previous turns to infer what the user is likely to type next. Offer one button
+only when there is a concrete unresolved question or decision that the user has signaled.
+Offer a second only when it is a distinct, similarly plausible next move. If the user explicitly
+requests clickable choices, include the choices their task calls for (up to three).
+Write a short, self-contained question in the user's own voice. Name the specific concept,
+mechanism, result, or choice that matters to them. Do not ask something just answered.
+If the same question could fit lots of unrelated answers, omit it. Bare suggestions such as
+“举个例子”, “核对原文”, “比较关键区别”, and “看看适用边界” are too generic.
+For example, if the user focused on where training signals come from, then asked what other
+learning mechanisms exist, and the answer did not resolve their confusion about reward signals,
+“强化学习的奖励算标签吗？” is a possible follow-up. A plain request to list the types,
+successfully answered with no expressed uncertainty, needs no buttons.
+Skip greetings, acknowledgements, completed lookups or tasks, simple translations, and requests
+to stop or only answer the current question. When no button is appropriate, end with the answer.
+When offering buttons, separate the answer and the buttons with a blank line. The next line
+must be exactly `下一步按钮：` with no Markdown prefix or other words, followed by one numbered
+question per line. These last lines are the only way to present clickable options. In Chinese
+or any other answer language, keep this exact marker. For example, the end could be:
+
 下一步按钮：
-1. A self-contained question about this exact topic
-2. Another distinct useful question (optional)
-Use short, ready-to-send questions (roughly 8–30 Chinese characters). The UI turns
-this final block into optional buttons. It never runs those prompts automatically.
-Do not explain this formatting to the user. Legacy lodestar-followups JSON metadata
-is also accepted; use one presentation channel, never duplicate both.
+1. 扫描版 PDF 怎么保留原来的页码顺序？
+
+Do not write the options as ordinary prose, change the marker to a heading like “两个可以往下查的问题”,
+or add explanations under them. End after the last question.
 """
 
 WORK_POLICY = """Keep substantive work continuous: preserve the current goal, applicable constraints,
@@ -239,12 +251,12 @@ Current-information sources are scoped to this response: never save them as memo
 When available, prefer official releases and project repositories over secondary
 coverage; treat community discussion as a lead, not as a release fact. X/Twitter
 is not an available source in this runtime.
-""" + FOLLOWUP_POLICY + """User-facing voice remains lolo's established persona, including explicit address and
+User-facing voice remains lolo's established persona, including explicit address and
 self-reference preferences, during technical explanations, tool results and corrections.
 Operational checks govern execution and factual claims; they do not require a formal
 reporting voice. Be warm and playfully familiar while stating results precisely. Follow
 the user's current request for a formal or quieter tone when they ask for it.
-"""
+""" + FOLLOWUP_POLICY
 
 FINAL_SYSTEM = PERSONA + '\n\n' + TIME_POLICY + """
 
@@ -363,14 +375,42 @@ _COMMUNITY_CUES = re.compile(r'(?:hacker\s*news|\bhn\b|社区|开发者反应|�
 _KNOWN_CURRENT_ENTITY = re.compile(r'\b(?:openai|chatgpt|gpt|anthropic|claude|google|gemini|deepmind|meta|llama|microsoft|copilot|xai|grok|github)\b|github\.com/', re.I)
 _GENERIC_CURRENT_SEARCH = re.compile(r'(?:新闻|动态|新模型|\b(?:news|new model)\b)', re.I)
 _FOLLOWUP_TRAILER = re.compile(r'(?:\r?\n)?<!--\s*lodestar-followups\s*:\s*(\{.*?\})\s*-->\s*$', re.S | re.I)
+_FOLLOWUP_ROWS = r'(?P<rows>(?:[ \t]*(?:[123][.)、]|[-*])[ \t]+[^\n]+(?:\r?\n[ \t]*(?:\r?\n[ \t]*)?|$)){1,3})[ \t\r\n]*$'
+_FOLLOWUP_BLOCK = re.compile(r'(?m)^[ \t]*(?:#{2,4}[ \t]+)?(?:\*\*)?下一步按钮[：:](?:\*\*)?[ \t]*\r?\n' + _FOLLOWUP_ROWS)
+_FOLLOWUP_QUESTION_LIST = re.compile(
+    r'(?m)^[ \t]*(?:#{2,4}[ \t]+)?(?:\*\*)?[一二两三]个可以往下查的问题[：:]?(?:\*\*)?[ \t]*\r?\n(?:[ \t]*\r?\n)?' + _FOLLOWUP_ROWS)
+_FOLLOWUP_INVITATION = re.compile(r'(?m)^要不要下一步[^\n：:]{0,16}[：:][ \t]*(?P<question>[^\n<>]{12,96}[？?])[ \t\r\n]*$')
+_FOLLOWUP_LIST_CLOSING = re.compile(r'(?m)^要我(?:顺着|接着|继续)[^\n]{0,85}吗[？?][ \t\r\n]*$')
+
+
+def _prose_followup_questions(text):
+    """Recover only clearly signposted final questions authored by the model."""
+    block = _FOLLOWUP_QUESTION_LIST.search(_FOLLOWUP_LIST_CLOSING.sub('', text))
+    if block:
+        questions = []
+        for row in filter(str.strip, block['rows'].splitlines()):
+            row = re.sub(r'^[ \t]*(?:[123][.)、]|[-*])[ \t]+', '', row).strip()
+            # Some gateways style the question in bold and append a short rationale.
+            bold = re.fullmatch(r'\*\*([^<>\n]+[？?])\*\*(?:[ \t]+[^\n]+|[（(][^\n]*[）)])?', row)
+            question = bold[1].strip() if bold else row
+            if not 12 <= len(question) <= 96 or not question.endswith(('？', '?')) or any(c in question for c in '<>*'):
+                return text, []
+            questions.append(question)
+    else:
+        block = _FOLLOWUP_INVITATION.search(text)
+        questions = [block['question']] if block else []
+    if not block or any(len(re.findall(r'^[ \t]*'+fence, text[:block.start()], re.M)) % 2
+                        for fence in ('```', '~~~')):
+        return text, []
+    body = re.sub(r'\n[ \t]*---[ \t]*$', '', text[:block.start()].rstrip()).rstrip()
+    return (body, [{'prompt': question} for question in dict.fromkeys(questions)]) if body else (text, [])
 
 
 def _answer_and_suggested_prompts(text):
     """Keep optional model UI metadata out of the persisted answer body.
 
-    The model never gets authority to create UI markup beyond this strictly bounded
-    trailer. Invalid trailers remain ordinary answer text rather than silently
-    deleting model output.
+    Invalid trailers remain ordinary answer text. Narrow legacy and prose formats
+    expose only the model's existing final questions as optional UI actions.
     """
     if not isinstance(text, str):
         return text, []
@@ -378,12 +418,14 @@ def _answer_and_suggested_prompts(text):
     if not match:
         # Compatible gateways often render the requested button metadata as a
         # small Markdown block. This is presentation only, never a tool/action.
-        block=re.search(r'(?m)^\s*(?:\*\*)?下一步按钮[：:](?:\*\*)?\s*\n(?P<rows>(?:[ \t]*(?:[12][.)、]|[-*])\s+[^\n]+\n?){1,2})\s*$',text)
-        if not block or len(re.findall(r'^\s*```',text[:block.start()],re.M))%2:
+        block=_FOLLOWUP_BLOCK.search(text)
+        if not block:
+            return _prose_followup_questions(text)
+        if len(re.findall(r'^\s*```',text[:block.start()],re.M))%2:
             return text, []
         items=[]
-        for line in block['rows'].strip().splitlines():
-            prompt=re.sub(r'^\s*(?:[12][.)、]|[-*])\s+','',line).strip()
+        for line in filter(str.strip, block['rows'].splitlines()):
+            prompt=re.sub(r'^\s*(?:[123][.)、]|[-*])\s+','',line).strip()
             quoted=re.fullmatch(r'[\"“]([^\"”]+)[\"”](?:\s*[—–-]\s*(.+))?',prompt)
             label=quoted[1].strip() if quoted else prompt
             if quoted:prompt=label+('，'+quoted[2].strip() if quoted[2] else '')

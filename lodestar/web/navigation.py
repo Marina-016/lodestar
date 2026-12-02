@@ -2,6 +2,8 @@
 from html import escape
 from urllib.parse import quote
 
+BRAND_ICON = '/icon.svg?v=hourglass-1'
+
 GLYPHS = {
     'home': '<path d="M7.5 18.5 3.5 21V6A2.5 2.5 0 0 1 6 3.5h12A2.5 2.5 0 0 1 20.5 6v10A2.5 2.5 0 0 1 18 18.5Z"/><circle cx="8" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="12" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="16" cy="11" r=".85" fill="currentColor" stroke="none"/>',
     'calendar': '<rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M8 3v4m8-4v4M3.5 10h17M8 14h2m4 0h2m-8 3h2"/>',
@@ -55,7 +57,7 @@ def render(path, items=(), current='main', *, paper_page=False):
     archived_toggle = (f'<button class="subtle archived-toggle" id="archived-toggle" aria-expanded="false" aria-controls="task-list"'
                        + (' hidden' if not archived else '') + f'>查看已归档任务（{archived}）</button>') if chat else ''
     return f'''<aside class="sidebar" id="sidebar" aria-label="工作空间导航">
-      <div class="sidebar-heading"><a class="brand" href="/"><span class="brand-mark"><svg><use href="#i-star"/></svg></span><span>Lodestar</span></a><button type="button" class="icon-button sidebar-collapse" id="sidebar-toggle" title="收起导航栏" aria-label="收起导航栏" aria-controls="sidebar" aria-expanded="true">{icon('panel')}</button></div>
+      <div class="sidebar-heading"><a class="brand" href="/"><span class="brand-mark"><img src="{BRAND_ICON}" width="26" height="26" alt="" /></span><span>Lodestar</span></a><button type="button" class="icon-button sidebar-collapse" id="sidebar-toggle" title="收起导航栏" aria-label="收起导航栏" aria-controls="sidebar" aria-expanded="true">{icon('panel')}</button></div>
       <nav aria-label="工作空间"><div class="nav-group nav-primary" aria-label="常用入口">{home}{agenda}
         {entry('/projects', 'projects' if chat else 'nav-projects', '项目', 'project', '管理项目、工作区与关联研究')}
         {entry('/papers', 'nav-papers', '论文', 'paper', '阅读进度、关键词和掌握情况')}

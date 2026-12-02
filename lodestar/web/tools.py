@@ -103,13 +103,17 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             current=app.item(ws,item['id'])
             paper_hub.sync(ws)
             def scoped(value):
-                return {**value,'discussions':paper_notes.catalog(ws,value['paper']['id'],item=current,limit=3)}
+                notes=[{'title':clip['title'],'note':clip['note'][:1200]} for clip in value.get('clips',[])
+                       if clip['status']=='ready' and clip['item_id']==current['id'] and clip['message_id']>current['context_after']][:3]
+                return {**value,'clips':notes,'discussions':paper_notes.catalog(ws,value['paper']['id'],item=current,limit=3)}
             if args['action']=='list' and args.get('id') is not None:
                 return scoped(paper_hub.detail(ws,args['id']))
             if args['action']=='list':
                 return paper_hub.catalog(ws,query=args.get('query',''),status=args.get('status',''))
             if not user_authored:
                 raise ValueError('后台研究不能替用户修改阅读状态或掌握自评')
+            if 'note' in args:
+                raise ValueError('「我的笔记」由用户在论文页编辑')
             user_message=ws.conn.execute("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY id DESC LIMIT 1",(current['conversation_id'],)).fetchone()
             if not user_message:
                 raise ValueError('修改论文状态需要当前用户消息')
@@ -118,14 +122,14 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 paper_id=paper_hub.remember(ws,{'url':args.get('url',''),'title':args.get('title',''),'keywords':args.get('keywords',[])},
                     kind='message',ref=user_message['id'],item_id=current['id'],message_id=user_message['id'],project_id=current['project_id'],label='用户收藏')
             value=paper_hub.detail(ws,paper_id)
-            changes={k:args[k] for k in ('keywords','status','mastery','note') if k in args}
+            changes={k:args[k] for k in ('keywords','status','mastery') if k in args}
             if args['action']=='save':
                 changes.pop('keywords',None)  # remember handles creation; existing metadata stays curated.
             if changes:
                 update={'id':paper_id,**changes}
                 if 'keywords' in changes:
-                    update['paper_revision']=args.get('paper_revision',args.get('revision') if not any(k in changes for k in ('status','mastery','note')) else None)
-                if any(k in changes for k in ('status','mastery','note')):
+                    update['paper_revision']=args.get('paper_revision',args.get('revision') if not any(k in changes for k in ('status','mastery')) else None)
+                if any(k in changes for k in ('status','mastery')):
                     update['study_revision']=(value['paper']['study_revision'] if args['action']=='save' else args.get('study_revision',args.get('revision')))
                 try:
                     value=paper_hub.edit(ws,update,source='user_message:'+str(user_message['id']))
@@ -319,12 +323,12 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             {'query':{'type':'string','minLength':1,'maxLength':200}},search_history,['query']),
         'read_memory': definition('Read visible active personal/project/task facts and your user\'s learning evidence. query is an optional lexical filter; omit it for a bounded overview. Counts cover this space\'s visible notes, the current user\'s events and distinct technology/method profiles. Match counts and truncation flags disclose omitted records. Long evidence may be returned as an explicit omitted-text reference. Empty filtered results do not imply empty memory.',
                                  {'query': {'type': 'string'}}, read_memory),
-        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. list with id reads bounded discussion notes and user questions for the current scope; consult them when continuing that paper. These are unverified discussion notes, not paper findings or demonstrated mastery; check original evidence before treating a prior explanation as established. Foreground learning discussion is automatically noted after the answer, separately from user-curated notes and mastery. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent: reading does not prove mastery. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status/mastery/note use study_revision. These are independent; never guess/increment versions or use the paper metadata revision for study state. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
+        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. list with id reads bounded discussion notes and organized selections for the current scope; consult them when continuing that paper. Check original evidence before treating these notes as established paper findings. The personal notebook is edited directly by the user. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status and mastery use study_revision. Never guess or increment versions. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
             {'action':{'type':'string','enum':['list','save','update']},'id':{'type':'integer'},'revision':{'type':'integer'},'paper_revision':{'type':'integer','minimum':1},'study_revision':{'type':'integer','minimum':1},
              'query':{'type':'string','maxLength':200},'title':{'type':'string','maxLength':300},'url':{'type':'string','maxLength':2000},
              'keywords':{'type':'array','items':{'type':'string','minLength':1,'maxLength':80},'maxItems':30},
              'status':{'type':'string','enum':['inbox','later','reading','read','archived']},
-             'mastery':{'type':'string','enum':['unknown','aware','understand','explain','apply']},'note':{'type':'string','maxLength':3000}},manage_paper,['action']),
+             'mastery':{'type':'string','enum':['unknown','aware','understand','explain','apply']}},manage_paper,['action']),
         'manage_memory': definition('Paper collections, reading backlogs and later-learning requests belong in manage_paper, not personal memory. Proactively save enduring preferences, explicit personal facts and confirmed project decisions stated by the user; their direct statement is confirmation, without requiring the words remember this or another approval. Skip one-turn requests, guesses and generic knowledge. Read visible memory and update the existing ID for the same subject; preserve unrelated facts. action=update requires an existing id and edits that record in place. Use action=forget only when the user explicitly requests erasure; never forget then save to implement a correction. tier=session expires into a durable P0/P1 note or archives P2 after one inactive day; durable is for cross-session facts. P0 is a core preference/fact, P1 is a reference that becomes stale after 90 days, P2 is a temporary conclusion that becomes stale after 30 days and archives after 180 days. Use only user-provided facts or confirmed project decisions. Never store technology definitions, infer mastery, or turn background reading into user exposure. scope defaults to personal; project requires a bound project; task keeps a local note. Read existing IDs before modifying them.',
             {'action': {'type': 'string', 'enum': ['save', 'update', 'forget']}, 'id': {'type': 'string'},
              'content': {'type': 'string', 'maxLength': 2000},

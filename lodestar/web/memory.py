@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from lodestar.memory import assistant, learning
+from lodestar.memory import assistant
 
 USER = 'web:local'
 

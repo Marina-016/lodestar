@@ -24,12 +24,16 @@ CREATE TABLE IF NOT EXISTS paper_study_changes (
 CREATE TABLE IF NOT EXISTS paper_index_messages (message_id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL);
 """
 MASTERY = {'unknown','aware','understand','explain','apply'}
+PERSONAL_NOTE_LIMIT = 20000
+EXCERPT_LIMIT = 4000
 URL = re.compile(r'https://(?:arxiv\.org/(?:abs|pdf)/\d{4}\.\d{4,5}(?:v\d+)?(?:\.pdf)?|doi\.org/[^\s<>\[\]）)"\']+)', re.I)
 
 def initialize(ws):
     ws.conn.executescript(SCHEMA)
     from lodestar.web import paper_notes
     paper_notes.initialize(ws.conn)
+    from lodestar.web import paper_clips
+    paper_clips.initialize(ws.conn)
 
 def ensure_state(conn, paper_id):
     old = conn.execute('SELECT status FROM library_paper_projects WHERE paper_id=? ORDER BY updated_at DESC LIMIT 1',(paper_id,)).fetchone()
@@ -201,6 +205,8 @@ def _study_time(value):
 def _study_date(ws, paper_id, observations, discussions=None):
     conn=ws.conn
     values=[r['participant_at'] or r['created_at'] for r in observations if r['actor']=='user']
+    saved=conn.execute('SELECT max(created_at) FROM paper_note_clips WHERE paper_id=?',(paper_id,)).fetchone()[0]
+    if saved:values.append(saved)
     if discussions is None and conn.execute("""SELECT 1 FROM paper_discussion_notes
             WHERE paper_id=? AND value_kind<>'discarded' LIMIT 1""",(paper_id,)).fetchone():
         from lodestar.web import paper_notes
@@ -214,6 +220,8 @@ def _study_date(ws, paper_id, observations, discussions=None):
     for status, mastery, source, when in changes:
         changed=(status,mastery)!=previous
         previous=(status,mastery)
+        if source=='saved_excerpt':
+            values.append(when)
         if not changed or status not in ('reading','read'):
             continue
         if source=='user':
@@ -253,6 +261,10 @@ def _assessment(conn, state, evidence_level, rows):
         return {'kind':'read','label':'已读 · 掌握待验证'}
     if status=='reading' or any(r['actor']=='user' for r in rows):
         return {'kind':'in_progress','label':'已开始学习 · 掌握待验证'}
+    if conn.execute('SELECT 1 FROM paper_note_clips WHERE paper_id=? LIMIT 1',(state['paper_id'],)).fetchone() or (
+            state['note'] and conn.execute("SELECT 1 FROM paper_study_changes WHERE paper_id=? AND source='saved_excerpt' LIMIT 1",
+                                          (state['paper_id'],)).fetchone()):
+        return {'kind':'in_progress','label':'有学习摘录 · 掌握待验证'}
     if status in ('later','archived') and conn.execute(
             "SELECT 1 FROM paper_study_changes WHERE paper_id=? AND status IN ('reading','read') LIMIT 1",
             (state['paper_id'],)).fetchone():
@@ -284,7 +296,8 @@ def detail(ws,paper_id,project_id=None,*,topic_id=None):
     observations=evidence(ws.conn,paper_id)
     value['evidence']=observations[:40]
     value['origins']=[dict(r) for r in ws.conn.execute('SELECT * FROM paper_origins WHERE paper_id=? ORDER BY message_id DESC LIMIT 40',(paper_id,))]
-    from lodestar.web import paper_notes
+    from lodestar.web import paper_clips, paper_notes
+    value['clips']=paper_clips.catalog(ws.conn,paper_id)
     value['discussions']=paper_notes.catalog(ws,paper_id)
     if topic_id and not any(note['id']==topic_id for note in value['discussions']['notes']):
         matches=paper_notes.catalog(ws,paper_id,topic_id=topic_id,limit=1)['notes']
@@ -322,6 +335,67 @@ def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1,learned_on
             _dated(ws,paper)
     return {'papers':visible,'total':len(rows),'page':page}
 
+def excerpt_choices(ws,query=''):
+    if not isinstance(query,str) or len(query)>200:
+        raise ValueError('搜索内容太长')
+    terms=query.casefold().split()
+    rows=ws.conn.execute('SELECT id,title,authors,keywords FROM library_papers ORDER BY updated_at DESC,id DESC')
+    choices=[]
+    for row in rows:
+        searchable=' '.join((row['title'],row['authors'],row['keywords'])).casefold()
+        if all(term in searchable for term in terms):
+            choices.append({'paper_id':row['id'],'title':row['title']})
+            if len(choices)>=24:break
+    return choices
+
+
+def _excerpt_targets(ws,row,item):
+    meta=json.loads(row['metadata'] or '{}')
+    targets={}
+    references=meta.get('referenced_papers')
+    if references is None:
+        references=[meta.get('paper_focus')]
+    for source in references[:12] if isinstance(references,list) else []:
+        if not isinstance(source,dict) or source.get('source_type')!='paper':continue
+        try:key,url=papers.identity(source.get('url',''))
+        except ValueError:continue
+        found=ws.conn.execute('SELECT id,title FROM library_papers WHERE paper_key=?',(key,)).fetchone()
+        targets[key]={'paper_id':found['id'],'url':url,'title':found['title']} if found else {
+            'url':url,'title':str(source.get('title') or key)[:300]}
+    if targets:return list(targets.values())
+    return [dict(p) for p in ws.conn.execute('''SELECT DISTINCT p.id AS paper_id,p.title FROM library_papers p
+        JOIN paper_origins o ON o.paper_id=p.id WHERE o.item_id=? AND o.message_id=? AND o.kind IN ('message','discussion')
+        ORDER BY p.id LIMIT 12''',(item['id'],row['id']))]
+
+
+def resolve_excerpt(ws,item,data):
+    selection,message_id=data.get('selection'),data.get('message_id')
+    if not isinstance(selection,str) or not selection.strip() or len(selection.strip())>EXCERPT_LIMIT:
+        raise ValueError(f'请选择 1 至 {EXCERPT_LIMIT} 字的内容')
+    if type(message_id) is not int:
+        raise ValueError('请从已保存的回答里选择文字')
+    row=ws.conn.execute("""SELECT id,metadata FROM messages WHERE id=? AND conversation_id=?
+        AND role='assistant' AND coalesce(kind,'')<>'superseded'""",(message_id,item['conversation_id'])).fetchone()
+    if not row:raise LookupError('找不到这条回答，请重新选择')
+    paper_id,url=data.get('paper_id'),data.get('url')
+    if paper_id is None:
+        targets=_excerpt_targets(ws,row,item)
+        target=next((p for p in targets if p.get('url')==url),None) if url else targets[0] if len(targets)==1 else None
+        if url and not target:raise ValueError('请选择对应的论文')
+        if target is None:
+            return {'choices':targets or excerpt_choices(ws)}
+        paper_id=target.get('paper_id')
+        if paper_id is None:
+            paper_id=remember(ws,target,kind='message',ref=message_id,item_id=item['id'],message_id=message_id,
+                              project_id=item['project_id'],label='对话提及')
+    if type(paper_id) is not int:
+        raise ValueError('请选择对应的论文')
+    paper=ws.conn.execute('SELECT title FROM library_papers WHERE id=?',(paper_id,)).fetchone()
+    if not paper:raise LookupError('找不到这篇论文')
+    ensure_state(ws.conn,paper_id)
+    return {'paper_id':paper_id,'title':paper['title']}
+
+
 def update(ws,data,*,source='user'):
     paper_id=data.get('id')
     if type(paper_id) is not int or not ws.conn.execute('SELECT 1 FROM library_papers WHERE id=?',(paper_id,)).fetchone(): raise ValueError('找不到论文')
@@ -329,7 +403,7 @@ def update(ws,data,*,source='user'):
     old=dict(ws.conn.execute('SELECT * FROM paper_study_state WHERE paper_id=?',(paper_id,)).fetchone())
     if data.get('revision')!=old['revision']: raise ValueError('论文学习状态已更新，请刷新后保存')
     status=data.get('status',old['status']); mastery=data.get('mastery',old['mastery']); note=data.get('note',old['note'])
-    if status not in papers.STATUSES or mastery not in MASTERY or not isinstance(note,str) or len(note)>3000: raise ValueError('阅读状态、掌握自评或笔记无效')
+    if status not in papers.STATUSES or mastery not in MASTERY or not isinstance(note,str) or len(note)>PERSONAL_NOTE_LIMIT: raise ValueError('阅读状态、掌握自评或笔记无效')
     now=papers._now();revision=old['revision']+1
     ws.conn.execute('UPDATE paper_study_state SET status=?,mastery=?,note=?,revision=?,updated_at=? WHERE paper_id=?',(status,mastery,note.strip(),revision,now,paper_id))
     ws.conn.execute('INSERT INTO paper_study_changes(paper_id,revision,status,mastery,note,source,created_at) VALUES(?,?,?,?,?,?,?)',(paper_id,revision,status,mastery,note.strip(),source,now))
@@ -346,13 +420,13 @@ def edit(ws,data,*,source='user'):
     paper_id=data.get('id')
     if type(paper_id) is not int:raise ValueError('论文 ID 无效')
     current=detail(ws,paper_id);paper=current['paper'];state=paper['study']
-    requested={k:data[k] for k in ('status','mastery','note') if k in data}
+    if 'note' in data:raise ValueError('「我的笔记」由用户在论文页编辑')
+    requested={k:data[k] for k in ('status','mastery') if k in data}
     has_keywords='keywords' in data
     if not requested and not has_keywords:raise ValueError('请指定要更新的关键词或学习字段')
     keywords=papers._values(data['keywords'],'关键词',30,80) if has_keywords else paper['recorded_keywords']
     if 'status' in requested and requested['status'] not in papers.STATUSES:raise ValueError('阅读状态无效')
     if 'mastery' in requested and requested['mastery'] not in MASTERY:raise ValueError('掌握自评无效')
-    if 'note' in requested:requested['note']=papers._text(requested['note'],'学习笔记',3000)
     if has_keywords and type(data.get('paper_revision')) is not int:raise ValueError('关键词更新需要 paper_revision，请先 list')
     if requested and type(data.get('study_revision')) is not int:raise ValueError('学习状态更新需要 study_revision，请先 list')
     metadata_changed=has_keywords and keywords!=paper['recorded_keywords']

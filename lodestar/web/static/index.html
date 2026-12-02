@@ -6,7 +6,7 @@
     <meta name="lodestar-token" content="__TOKEN__" />
     <meta name="theme-color" content="#ffffff" />
     <title>Lodestar · 研究工作空间</title>
-    <link rel="icon" href="/icon.svg" />
+    <link rel="icon" type="image/svg+xml" href="__BRAND_ICON__" />
     <script src="/appearance.js"></script>
 <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/local-work.css" />
@@ -16,9 +16,6 @@
   <body class="chat-workspace">
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
-        <symbol id="i-star" viewBox="0 0 24 24">
-          <path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z" />
-        </symbol>
         <symbol id="i-home" viewBox="0 0 24 24">
           <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" />
         </symbol>
@@ -116,7 +113,7 @@
           <details id="current-work" class="current-work" hidden><summary>正在推进</summary><div></div></details>
           <section class="welcome" id="welcome">
             <div class="welcome-mark">
-              <svg><use href="#i-star" /></svg>
+              <img src="__BRAND_ICON__" width="42" height="42" alt="" />
             </div>
             <div class="eyebrow">Lodestar</div>
             <h1>今天，想推进什么？</h1>
@@ -211,7 +208,17 @@
     </div>
     <div id="selection-tools" class="selection-tools" role="toolbar" aria-label="选中文本操作" hidden>
       <button id="quote-selection" type="button"><svg aria-hidden="true"><use href="#i-paper" /></svg><span>引用</span></button>
+      <span class="selection-divider" aria-hidden="true"></span>
+      <button id="save-selection" type="button"><span>记到笔记</span></button>
     </div>
+    <dialog id="excerpt-dialog" aria-labelledby="excerpt-title">
+      <div class="dialog-heading"><h2 id="excerpt-title">记到哪篇论文？</h2><button type="button" class="subtle" data-close="excerpt-dialog">取消</button></div>
+      <blockquote class="excerpt-preview"></blockquote>
+      <label for="excerpt-search" class="sr-only">搜索论文</label>
+      <input id="excerpt-search" type="search" placeholder="搜索论文标题、作者或关键词…" maxlength="200" autocomplete="off" />
+      <div class="excerpt-choices" aria-label="选择论文"></div>
+      <p class="excerpt-feedback fineprint" role="status" hidden></p>
+    </dialog>
     <div class="nav-backdrop" id="nav-backdrop" hidden></div>
     <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
     <aside

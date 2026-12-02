@@ -8,6 +8,7 @@ from lodestar.chat_settings import configure
 from lodestar.providers.capabilities import reasoning_choices
 from lodestar.memory import learning, repo
 from lodestar.web import memory, projects
+from lodestar.web.navigation import BRAND_ICON, render, reopen_button
 
 Conflict = memory.MemoryBusy
 STATIC = Path(__file__).parent / 'static'
@@ -61,6 +62,7 @@ ASSETS = (
     '/paper-study.mjs',
     '/paper-note-editor.mjs',
     '/paper-detail.mjs',
+    '/paper-excerpts.mjs',
     '/quote.mjs',
     '/response-ui.mjs',
     '/sources.mjs',
@@ -87,13 +89,15 @@ def get(handler, path, query):
     app = handler.server.app
     if path in PAGES:
         page = (STATIC/PAGES[path]).read_text(encoding='utf-8').replace('__TOKEN__', app.token)
-        from lodestar.web.navigation import render, reopen_button
         with app.workspace() as ws:
             items = app.task_list(ws)
         page = page.replace('__NAVIGATION__', render(path, items, query.get('item', ['main'])[0],
                     paper_page=path == '/memory' and query.get('tab', [''])[0] in ('papers', 'learning')))
         page = page.replace('__SIDEBAR_REOPEN__', reopen_button())
+        page = page.replace('__BRAND_ICON__', BRAND_ICON)
         return handler.respond(page.encode(), mime='text/html; charset=utf-8')
+    if path == '/favicon.ico':
+        return handler.respond(b'',302,mime='image/svg+xml',headers={'Location':BRAND_ICON})
     if path in ASSET_MIMES:
         return handler.respond((STATIC/path[1:]).read_bytes(), mime=ASSET_MIMES[path])
     if path in ('/api/local-work','/api/local-files','/api/local-file','/api/local-search','/api/local-change','/api/local-command'):
@@ -202,6 +206,14 @@ def get(handler, path, query):
                 return handler.respond(paper_notes.topic(ws,paper_id,int(query['topic'][0])))
             paper_hub.detail(ws,paper_id)
             return handler.respond(paper_notes.catalog(ws,paper_id,before=int(query['before'][0]) if query.get('before') else None))
+    if path == '/api/paper-excerpt-targets':
+        from lodestar.web import paper_hub
+        with app.workspace() as ws:
+            return handler.respond({'choices':paper_hub.excerpt_choices(ws,query.get('query',[''])[0])})
+    if path == '/api/paper-excerpt':
+        from lodestar.web import paper_clips
+        with app.workspace() as ws:
+            return handler.respond(paper_clips.get(ws.conn,int(query.get('id',['0'])[0])))
     if path == '/api/papers':
         from lodestar.web import paper_hub
         with app.lock,app.workspace() as ws,ws.conn:
@@ -399,6 +411,21 @@ def post(handler, path, data):
         from lodestar.web import paper_hub
         with app.lock,app.workspace() as ws,ws.conn:
             return handler.respond(paper_hub.update(ws,data))
+    if path == '/api/paper-excerpt':
+        from lodestar.web import paper_clips
+        try:
+            with app.lock,app.workspace() as ws,ws.conn:
+                if app.closing:raise Conflict('LOLO 正在关闭，请稍后再试')
+                ws.conn.execute('BEGIN IMMEDIATE')
+                action=data.get('action','save')
+                if action not in ('save','retry','edit'):raise ValueError('操作无效')
+                result=paper_clips.edit(ws.conn,data) if action=='edit' else paper_clips.submit(
+                    app,ws,app.item(ws,data.get('item','main')) if action=='save' else None,data)
+        except Conflict:
+            raise
+        except ValueError as exc:
+            return handler.respond({'error':str(exc)},400)
+        return handler.respond(result)
     if path == '/api/paper-notebook-retry':
         from lodestar.web.chat_runs import retry_notebook
         return handler.respond(retry_notebook(app,data.get('item','main'),data.get('message_id')),202)

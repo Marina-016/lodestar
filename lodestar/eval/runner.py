@@ -5,8 +5,6 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from lodestar.agent.loop import ResearchAgent
 from lodestar.config import Config
 from lodestar.eval.cases import GoldenCase, load_cases

@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 import requests
 
 from lodestar.config import Config
-from lodestar.web.navigation import render, reopen_button
+from lodestar.web.navigation import BRAND_ICON, render, reopen_button
 from lodestar.web.server import WebApp, make_server
 
 
@@ -65,7 +65,16 @@ class NavigationTest(unittest.TestCase):
                     self.assertEqual(page.select_one('#task-count').get_text(),'1',path)
                     self.assertNotIn('__NAVIGATION__',response.text)
                     self.assertNotIn('__SIDEBAR_REOPEN__',response.text)
+                    self.assertNotIn('__BRAND_ICON__',response.text)
                     self.assertIn('工程设计',page.select_one('#sidebar').get_text())
+                    self.assertEqual(page.select_one('link[rel="icon"]')['href'],BRAND_ICON)
+                    self.assertEqual(page.select_one('.brand-mark img')['src'],BRAND_ICON)
+                base=f'http://127.0.0.1:{server.server_port}'
+                fallback=requests.get(base+'/favicon.ico',timeout=5)
+                icon=requests.get(base+BRAND_ICON,timeout=5)
+                self.assertEqual(fallback.url,icon.url)
+                self.assertEqual(icon.headers['Content-Type'],'image/svg+xml; charset=utf-8')
+                self.assertEqual(fallback.content,icon.content)
                 asset=requests.get(f'http://127.0.0.1:{server.server_port}/paper-detail.mjs',timeout=5)
                 self.assertEqual(asset.status_code,200)
                 self.assertIn('javascript',asset.headers['Content-Type'])

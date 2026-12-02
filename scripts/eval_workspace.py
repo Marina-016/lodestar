@@ -349,7 +349,7 @@ def run(config, output_dir, *, scenario='direct', max_model_calls=24, max_total_
             # Evaluation-only injection; never alter the production tool registry.
             sources.enter_context(patch('lodestar.tools.registry.call_tool', fixture.call_tool))
             sources.enter_context(patch('lodestar.agent.dialogue.verify_publication', fixture.verify_publication))
-            sources.enter_context(patch('lodestar.agent.dialogue.datetime', FixedDateTime))
+            sources.enter_context(patch('lodestar.time_context.datetime', FixedDateTime))
             sources.enter_context(patch('lodestar.agent.evidence.datetime', FixedDateTime))
         return _run(config, output_dir, scenario=scenario, max_model_calls=max_model_calls,
                     max_total_tokens=max_total_tokens, wait_seconds=wait_seconds,

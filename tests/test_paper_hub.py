@@ -2,10 +2,11 @@
 import json
 import unittest
 import threading
+from unittest.mock import Mock
 import requests
 from lodestar.web.server import make_server
 from lodestar.memory import learning, repo
-from lodestar.web import paper_hub, conversation_search
+from lodestar.web import paper_clips, paper_hub, conversation_search
 from lodestar.web.tools import assistant_tools
 from tests import test_web
 
@@ -89,6 +90,79 @@ class PaperHubTests(unittest.TestCase):
         second=self.app.paper_library({'title':'Paper','url':'https://arxiv.org/pdf/2601.00001v2.pdf','status':'inbox'})
         self.assertEqual(first['paper']['id'],second['paper']['id'])
         self.assertEqual(second['paper']['study']['status'],'reading')
+
+    def test_handpicked_excerpt_is_organized_once_and_leaves_personal_note_unchanged(self):
+        llm=Mock()
+        llm.complete_json.side_effect=[RuntimeError('temporary failure'),{'title':'顺序恢复','note':'- 先按页码排序。\n- 再汇总。'}]
+        self.app.llm_factory=lambda config:llm
+        paper=self.app.paper_library({'url':'https://arxiv.org/abs/2601.00001','title':'Selected Paper'})['paper']
+        with self.app.lock,self.app.workspace() as ws,ws.conn:
+            paper_hub.update(ws,{'id':paper['id'],'revision':paper['study_revision'],'note':'已有笔记'})
+            item=self.app.item(ws,'main')
+            text='第一段原话\n第二段原话'
+            related={'url':paper['canonical_url'],'title':paper['title'],'source_type':'paper'}
+            reply=repo.add_message(ws.conn,item['conversation_id'],'assistant',text,
+                                   metadata={'referenced_papers':[related,related]})
+            data={'message_id':reply['id'],'selection':text}
+            clip=paper_clips.submit(self.app,ws,item,data)
+            self.assertEqual((clip['paper_id'],clip['status']),(paper['id'],'pending'))
+            worker=self.app.workers[f"paper-clip:{clip['id']}"]
+        worker.join(5)
+        with self.app.lock,self.app.workspace() as ws,ws.conn:
+            failed=paper_clips.get(ws.conn,clip['id'])
+            self.assertEqual((failed['status'],failed['selection']),('failed',text))
+            paper_clips.submit(self.app,ws,None,{'action':'retry','id':clip['id']})
+            worker=self.app.workers[f"paper-clip:{clip['id']}"]
+        worker.join(5)
+        with self.app.lock,self.app.workspace() as ws,ws.conn:
+            result=paper_hub.detail(ws,paper['id']);saved=result['paper']
+            self.assertEqual(saved['study']['note'],'已有笔记')
+            self.assertEqual((saved['study']['status'],saved['study']['mastery']),('inbox','unknown'))
+            self.assertTrue(saved['studied_at'])
+            self.assertEqual(paper_hub.catalog(ws,learned_only=True)['total'],1)
+            self.assertEqual(result['clips'][0]['title'],'顺序恢复')
+            duplicate=paper_clips.submit(self.app,ws,item,data)
+            self.assertEqual((duplicate['id'],duplicate['status'],llm.complete_json.call_count),(clip['id'],'ready',2))
+            paper_clips.edit(ws.conn,{'id':clip['id'],'revision':1,'note':'改过了'})
+            with self.assertRaises(ValueError):paper_clips.edit(ws.conn,{'id':clip['id'],'revision':1,'note':'过期的修改'})
+
+    def test_legacy_excerpts_move_only_when_the_original_append_is_intact(self):
+        paper=self.app.paper_library({'url':'https://arxiv.org/abs/2601.00001','title':'Selected Paper'})['paper']
+        pid=paper['id']
+        revision=paper['study_revision']
+        unchanged='> 第一句\n> 第二句\n\n[查看原对话](/history?item=main&message=14)'
+        other='> 旧摘录\n\n[查看原对话](/history?item=main&message=17)'
+        with self.app.workspace() as ws,ws.conn:
+            paper_hub.update(ws,{'id':pid,'revision':revision,'note':'个人想法'})
+            first='个人想法\n\n'+unchanged
+            paper_hub.update(ws,{'id':pid,'revision':revision+1,'note':first},source='saved_excerpt')
+            paper_hub.update(ws,{'id':pid,'revision':revision+2,'note':first+'\n\n'+other},source='saved_excerpt')
+            revised=other.replace('旧摘录','自己改过的正文')
+            paper_hub.update(ws,{'id':pid,'revision':revision+3,'note':first+'\n\n'+revised+'\n\n其他自己的想法'})
+            paper_clips.initialize(ws.conn);paper_clips.initialize(ws.conn)
+            result=paper_hub.detail(ws,pid)
+            self.assertEqual(result['paper']['study']['note'],'个人想法\n\n'+revised+'\n\n其他自己的想法')
+            self.assertEqual([(c['selection'],c['status']) for c in result['clips']],[('第一句\n第二句','failed')])
+
+    def test_excerpt_with_multiple_sources_requires_an_explicit_choice(self):
+        with self.app.workspace() as ws,ws.conn:
+            item=self.app.item(ws,'main')
+            sources=[{'url':f'https://arxiv.org/abs/2601.{index:05d}','title':f'Source {index}','source_type':'paper'}
+                     for index in (1,2)]
+            reply=repo.add_message(ws.conn,item['conversation_id'],'assistant','Comparison',
+                                   metadata={'referenced_papers':sources})
+            data={'message_id':reply['id'],'selection':'Comparison'}
+            self.assertEqual([p['title'] for p in paper_hub.resolve_excerpt(ws,item,data)['choices']],['Source 1','Source 2'])
+            self.assertEqual(paper_hub.catalog(ws)['total'],0)
+            with self.assertRaises(ValueError):
+                paper_hub.resolve_excerpt(ws,item,{**data,'url':'https://arxiv.org/abs/2601.00003'})
+            result=paper_hub.resolve_excerpt(ws,item,{**data,'url':sources[1]['url']})
+            self.assertEqual(result['title'],'Source 2')
+            unrelated=repo.add_message(ws.conn,item['conversation_id'],'assistant','Unrelated text')
+            payload={**data,'message_id':unrelated['id'],'selection':'Unrelated text'}
+            self.assertEqual([p['paper_id'] for p in paper_hub.resolve_excerpt(ws,item,payload)['choices']],[result['paper_id']])
+            ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(reply['id'],))
+            with self.assertRaises(LookupError):paper_hub.resolve_excerpt(ws,item,data)
 
     def test_http_state_requires_token_and_conflicting_edit_rolls_back_metadata(self):
         first=self.app.paper_library({'title':'Original','url':'https://arxiv.org/abs/2601.00001','status':'later'})

@@ -8,11 +8,19 @@ test('user messages render references inertly and respect current busy state wit
  assert.ok(idle.includes('&lt;script&gt;'));assert.ok(!idle.includes('<img'));
 });
 test('only the latest completed answer offers actionable followups and host receipts',()=>{
- const first={id:1,role:'assistant',content:'First',metadata:{suggested_prompts:[{label:'查看例子',prompt:'请针对刚才的方法给出一个具体例子。'}]}};
+ const first={id:1,role:'assistant',content:'First',metadata:{suggested_prompts:[{prompt:'强化学习的奖励算标签吗？'}]}};
  const later={id:2,role:'user',content:'New question'};
  const render=(messages,isBusy=false)=>assistantHTML({text:first.content,id:first.id,message:first,messages,isBusy,referenceCount:2,receipts:[{action:'local_file',id:'receipt',path:'main.py'}]});
  assert.ok(render([first]).includes('data-next-prompt='));assert.ok(!render([first,later]).includes('data-next-prompt='));
  assert.ok(!render([first],true).includes('data-next-prompt='));assert.ok(render([first]).includes('data-local-change="receipt"'));
+});
+test('a long answer with headings and paper sources needs an actual model-authored choice',()=>{
+ const message={id:2,role:'assistant',content:'## 几种学习机制\n'+'V-JEPA 2 用遮蔽的视频片段学习目标表征。'.repeat(30),
+  metadata:{referenced_papers:[{title:'V-JEPA 2'}],source_details:[{title:'V-JEPA 2'}]}};
+ const messages=[{id:1,role:'user',content:'除了自监督，还有哪几种学习机制？'},message];
+ const html=assistantHTML({id:2,text:message.content,message,messages,isBusy:false});
+ assert.ok(html.includes('几种学习机制'));
+ assert.ok(!html.includes('next-steps'));
 });
 test('interrupted content stays resumable and metadata never becomes executable markup',()=>{
  const message={id:7,role:'assistant',kind:'cancelled',metadata:{partial_answer:'Saved prose',suggested_prompts:[{prompt:'Never offer a followup on this stopped answer.'}]}};

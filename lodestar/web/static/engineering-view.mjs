@@ -11,9 +11,20 @@ export function documentLink(from,target) {
   } catch {return '';}
 }
 export function documentHTML(content,path) {
+  const sources=[];
+  const sourceBlocks=/^(~{3,}|`{3,})[a-zA-Z0-9_-]+ source=([.a-zA-Z0-9_/-]+)#([a-z][a-z0-9_-]*)[ \t]*\n([\s\S]*?)^\1[ \t]*$/gm;
+  const narrative=content.replace(sourceBlocks,(block,_fence,file,section,code,offset)=>{
+    const marker='ENGINEERINGSOURCEBLOCK'+sources.length+'TOKEN';
+    const start=offset+block.indexOf('\n')+1;
+    const title='<code>'+esc(file)+'</code>'+(section==='file'?'':' · '+esc(section));
+    const edit='<button type="button" class="subtle" data-source-start="'+start+'" data-source-length="'+code.length+'">编辑规则</button>';
+    sources.push({marker,html:'<details class="engineering-source-block"><summary>'+title+'</summary>'+edit+
+      '<pre><code>'+esc(code)+'</code></pre></details>'});
+    return '\n\n'+marker+'\n\n';
+  });
   const links=[];
   // Resolve repository-relative Markdown links without permitting raw HTML.
-  const source=content.replace(/\[([^\]\n]+)\]\(([^\s)]+)\)/g,(full,label,target)=>{
+  const source=narrative.replace(/\[([^\]\n]+)\]\(([^\s)]+)\)/g,(full,label,target)=>{
     const href=documentLink(path,target);
     if(!href)return full;
     const marker='ENGINEERINGLOCAL'+links.length+'LINK';
@@ -22,6 +33,7 @@ export function documentHTML(content,path) {
   });
   let html=markdown(source);
   for(const {marker,html:link} of links)html=html.replace(marker,link);
+  for(const {marker,html:block} of sources)html=html.replace('<p>'+marker+'</p>',()=>block);
   let serial=0;
   return html.replace(/<h([1-6])>/g,(_,n)=>`<h${n} id="engineering-heading-${serial++}">`);
 }
@@ -39,7 +51,7 @@ export function documentLabel(doc) {
 }
 export function documentRowHTML(doc,selected,{draft=false}={}) {
   const active=selected===doc.path;
-  const badge=draft?'草稿':doc.design_status==='historical'?'历史':'';
+  const badge=draft?'草稿':doc.spec_pending?(doc.generation?'待复核':'待对齐'):doc.design_status==='historical'?'历史':'';
   return `<button type="button" class="engineering-doc${active?' selected':''}" data-document="${esc(doc.path)}" aria-pressed="${active}"${active?' aria-current="page"':''} title="${esc(doc.title)}\n${esc(doc.path)}">${navIcon(coreGlyphs[doc.path]||genericGlyph)}<span class="engineering-doc-label">${esc(documentLabel(doc))}</span>${badge?`<small class="engineering-doc-badge">${badge}</small>`:''}</button>`;
 }
 export function catalogHTML(documents,categories,selected,{expanded={},searching=false}={}) {
@@ -57,4 +69,8 @@ export function catalogHTML(documents,categories,selected,{expanded={},searching
 export function discussionReference(doc,selection='') {
   const text=(selection.trim()||doc.content).slice(0,12000);
   return `工程设计：${doc.title}\n文件：docs/${doc.path}\n${doc.draft?'底稿版本':'内容版本'}：${doc.digest||'尚未保存'}\n设计状态：${designStates[doc.design_status]||'待核对'}；实现状态：${implementationStates[doc.implementation_status]||'待验证'}\n${text.length<(selection.trim()||doc.content).length?'[文档节选]\n':''}\n${text}`;
+}
+
+export function alignmentRequest(doc) {
+  return `对齐 LOLO 规格 docs/${doc.path}。请在 LOLO 仓库读取此文件的最新已保存版本，与上次核对的正文比较。按实际行为变化修改代码和测试，检查受影响的设计文档；只改文字时如实记录。完成验证后只登记已核对的文档。`;
 }

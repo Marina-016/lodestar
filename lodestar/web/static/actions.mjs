@@ -1,4 +1,5 @@
 import { escape as esc } from "./markdown.mjs";
+import { agendaHref } from "./agenda.mjs";
 
 // Only artifact IDs become local URLs; never follow a model-supplied preview URL.
 export function artifactOpenLink(artifact,label='新标签页打开') {
@@ -10,17 +11,40 @@ export function artifactOpenLink(artifact,label='新标签页打开') {
 // Only host receipts count; never infer actions from generated answer text.
 export function actionHTML(receipts, { pending = false } = {}) {
   if (!Array.isArray(receipts)) return ""; // Legacy messages have no audited ledger.
+  const covered=new Set(receipts.filter(r=>r.action==='optimization').flatMap(r=>[r.id,r.baseline_id,r.trial_id]).filter(Boolean));
   const rows = receipts.flatMap((r) => {
+    if((r.action==='local_file'||r.action==='local_command')&&covered.has(r.id))return [];
     if (r.action === "create_task") {
       const label = r.status === "submitted" ? "已提交任务" : "任务已创建，未启动";
       return [`<li><button class="subtle" data-receipt-item="${esc(r.id)}">${label}：${esc(r.name)}</button>${r.external_retrieval === "blocked" ? "<span>不联网检索</span>" : ""}</li>`];
     }
-    if (r.action === "manage_schedule") return [`<li><button type="button" class="subtle" data-receipt-agenda="${esc(r.id)}" data-receipt-agenda-date="${esc(r.starts_at?.slice(0,10)||'')}">${r.status==='cancelled'?'已移除':'已记录'}日程 · ${esc(r.title)}</button></li>`];
+    if (r.action === "manage_schedule") {
+      const removed = r.status === 'cancelled';
+      const href = agendaHref({day:r.starts_at?.slice(0,10),entry:removed?'':r.id});
+      return [`<li><a class="text-link" href="${esc(href)}">${removed?'已移除':'已记录'}${r.recurrence?'周期':''}日程 · ${esc(r.title)}</a></li>`];
+    }
+    if (r.action === "paper_note" && r.status === "ready" && Number.isSafeInteger(r.paper_id) && r.paper_id > 0 && Number.isSafeInteger(r.id) && r.id > 0) {
+      return [`<li><a class="text-link" href="/papers?paper=${r.paper_id}&amp;clip=${r.id}">已保存学习笔记 · ${esc(r.title)}</a></li>`];
+    }
     if (r.action === "manage_memory") {
       if (r.change === "unchanged") return [];
       if (r.deleted) return ["<li>已遗忘记忆</li>"];
       const label = r.change === "updated" ? "已更新记忆" : "已新增记忆";
       return [`<li><button class="subtle" data-receipt-memory="${esc(r.id)}">${label} · 查看详情</button></li>`];
+    }
+    if (r.action === "optimization") {
+      const label=r.status==='completed'?'前后命令均已通过':r.status==='unchecked'?'已应用 · 未实测':
+        r.status==='changed'?'验证期间文件变化 · 无法比较':'验证未通过或未完成 · 请核对改动';
+      const metrics=r.status==='completed'&&Array.isArray(r.metrics)?r.metrics.filter(m=>
+        typeof m?.name==='string'&&Number.isFinite(m.before)&&Number.isFinite(m.after)):[];
+      return [`<li class="optimization-result"><strong>${esc(r.path)} · ${label}</strong>
+        ${metrics.length?`<table><thead><tr><th>命令输出</th><th>改动前</th><th>改动后</th></tr></thead>
+          <tbody>${metrics.map(m=>`<tr><th>${esc(m.name)}</th><td>${m.before}</td><td>${m.after}</td></tr>`).join('')}</tbody></table>`:
+          r.status==='completed'?'<span>无可对比的数值，无法判断收益。</span>':''}
+        <div class="proof-links">
+        ${r.baseline_id?`<button type="button" class="subtle" data-local-command="${esc(r.baseline_id)}">基线输出</button>`:''}
+        ${r.trial_id?`<button type="button" class="subtle" data-local-command="${esc(r.trial_id)}">验证输出</button>`:''}
+        <button type="button" class="subtle" data-local-change="${esc(r.id)}">核对差异与撤销</button></div></li>`];
     }
     if (r.action === "local_file") return [`<li><button type="button" class="subtle" data-local-change="${esc(r.id)}">${r.operation === 'remove' ? '已移除' : '已保存'} ${esc(r.path)} · 查看改动</button></li>`];
     if (r.action === "local_artifact") {

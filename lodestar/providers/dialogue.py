@@ -180,6 +180,7 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
     else:
         payload['tool_choice'] = 'none'
     text, reasoning, calls, finished, done = [], [], {}, False, False
+    on_reasoning = getattr(client, 'on_reasoning', None)
     usage, returned_model = {}, None
     transport = getattr(adapter, 'http', requests)
     # ``requests`` applies its timeout to an individual socket operation. An
@@ -226,7 +227,11 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
                 if delta.get('reasoning_content'):
                     if first_reasoning_ms is None:
                         first_reasoning_ms = round((time.monotonic()-request_start)*1000)
+                        if on_reasoning:
+                            on_reasoning('\n\n')
                     reasoning.append(delta['reasoning_content'])
+                    if on_reasoning:
+                        on_reasoning(delta['reasoning_content'])
                 if delta.get('content'):
                     if first_text_ms is None:
                         first_text_ms = round((time.monotonic()-request_start)*1000)

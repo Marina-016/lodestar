@@ -1,6 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assistantHTML,userMessage} from '../lodestar/web/static/message-view.mjs';
+import {assistantHTML,replyBody,userMessage} from '../lodestar/web/static/message-view.mjs';
+import {markdown} from '../lodestar/web/static/markdown.mjs';
+
+test('short and medium replies use compact bubbles and structured or long replies use reading layout',()=>{
+ const short='好的，==我记下了==。';
+ const medium=Array.from({length:5},()=> '这是关于论文评测的一段解释。需要说明条件和结果，方便比较两种方案。').join('\n\n');
+ const long='这是关于论文评测的一段解释。'.repeat(23);
+ const structured=['# 研究问题\n## 数据与方法\n这里是正文', '| 方法 | 结果 |\n| --- | --- |\n| 甲 | 乙 |',
+  '```mermaid\nflowchart LR\n A[输入] --> B[输出]\n```', '```mermaid\nflowchart LR'];
+ assert.equal(replyBody(short).layout,'answer-bubble');
+ assert.equal(replyBody(medium).layout,'answer-bubble');
+ assert.equal(replyBody(medium,{streaming:true}).layout,'');
+ assert.equal(replyBody(long).layout,'answer-reading');
+ for(const text of structured)assert.equal(replyBody(text).layout,'answer-reading');
+ const message={role:'assistant',kind:'text',id:5,content:short};
+ assert.match(assistantHTML({text:short,id:5,message,messages:[message]}),/class="answer answer-bubble"/);
+ assert.match(assistantHTML({text:structured[0],messages:[]}),/class="answer answer-reading"><h1>/);
+ assert.doesNotMatch(assistantHTML({text:'',messages:[]}),/answer-(bubble|reading)/);
+ assert.doesNotMatch(assistantHTML({text:short,error:true,messages:[]}),/answer-(bubble|reading)/);
+});
+
+test('streamed headings skip the temporary bubble for an incomplete opening marker',()=>{
+ for(const text of ['#','##','## '])assert.equal(replyBody(text,{streaming:true}),null);
+ assert.equal(replyBody('## 方法',{streaming:true}).layout,'answer-reading');
+ assert.equal(replyBody('#42',{streaming:true}).layout,'');
+ assert.equal(replyBody('#').html,'<p>#</p>');
+});
+
+test('model-selected highlights render in streaming and saved answers',()=>{
+ const content='结论是==先验证口径==，再做 **横向比较**。';
+ const message={id:3,role:'assistant',kind:'text',content,metadata:{}};
+ for(const id of ['draft',message.id]){
+  const html=assistantHTML({text:content,id,message,messages:[message],referenceCount:0});
+  assert.match(html,/<mark class="answer-highlight">先验证口径<\/mark>/);
+  assert.match(html,/<strong>横向比较<\/strong>/);
+ }
+ assert.doesNotMatch(markdown('还没写完的==短语'),/<mark/);
+});
+test('highlight syntax works in table cells and escapes unsafe text without touching code',()=>{
+ const table=markdown('| 方案 | 结论 |\n| --- | --- |\n| 甲 | ==优先验证== |');
+ assert.match(table,/<td><mark class="answer-highlight">优先验证<\/mark><\/td>/);
+ assert.match(markdown('==<img src=x onerror=boom>=='),/<mark class="answer-highlight">&lt;img src=x onerror=boom&gt;<\/mark>/);
+ assert.doesNotMatch(markdown('`==代码==`，a==b==c，\\==字面标记=='),/<mark/);
+});
+test('a saved paper note receipt opens the exact clip using host IDs',()=>{
+ const message={id:1,role:'assistant',kind:'text',content:'整理好了'};
+ const receipts=[{action:'paper_note',status:'ready',id:31,paper_id:14,title:'<要点>',url:'https://untrusted.example'}];
+ const html=assistantHTML({text:message.content,id:message.id,message,messages:[message],receipts});
+ assert.match(html,/href="\/papers\?paper=14&amp;clip=31">已保存学习笔记 · &lt;要点&gt;/);
+ assert.doesNotMatch(html,/untrusted\.example/);
+});
 test('user messages render references inertly and respect current busy state without globals',()=>{
  const message={id:1,content:'<script>bad()</script>',metadata:{reference_text:'<img src=x>'}};
  const idle=userMessage(message,false),busy=userMessage(message,true);

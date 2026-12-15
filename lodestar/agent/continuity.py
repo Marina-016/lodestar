@@ -42,7 +42,7 @@ def packet(conn, conversation_id, before, after, query):
         if len(value['content']) <= budget and len(active) < 32:
             budget -= len(value['content'])
             active.append(value)
-    recent = [dict(r) for r in conn.execute("SELECT id,role,content,metadata FROM messages WHERE conversation_id=? AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>'' ORDER BY id DESC LIMIT 400",(conversation_id,after,before))]
+    recent = conn.execute("SELECT id,role,content FROM messages WHERE conversation_id=? AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>'' ORDER BY id DESC LIMIT 400", (conversation_id, after, before)).fetchall()
     users = [r for r in recent if r['role']=='user']
     wanted = terms(query)
     first = [dict(r) for r in conn.execute("SELECT id,role,content FROM messages WHERE conversation_id=? AND role='user' AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>'' ORDER BY id LIMIT 3",(conversation_id,after,before))]
@@ -62,14 +62,15 @@ def packet(conn, conversation_id, before, after, query):
     anchors.sort(key=lambda row:row['message_id'])
     # Retrying retires prose, not committed effects. Include those receipts too.
     actions = []
-    for row in conn.execute("SELECT id,metadata FROM messages WHERE conversation_id=? AND role='assistant' AND id>? AND id<? ORDER BY id DESC LIMIT 24",(conversation_id,after,before)):
-        try:
-            meta = json.loads(row['metadata'] or '{}')
-        except (ValueError,TypeError):
-            continue
-        if isinstance(meta,dict) and meta.get('action_receipts'):
-            actions.append({'message_id':row['id'],'receipts':meta['action_receipts']})
-    return {'working_state':active,'recently_closed':closed,'earlier_user_requests':anchors,'committed_actions':actions[:4],
+    for row in conn.execute("""SELECT id, CASE WHEN json_valid(metadata)
+        THEN json_quote(json_extract(metadata, '$.action_receipts')) END AS receipts
+        FROM messages WHERE conversation_id=? AND role='assistant' AND id>? AND id<? ORDER BY id DESC LIMIT 24""",
+        (conversation_id, after, before)):
+        if row['receipts'] and (receipts := json.loads(row['receipts'])):
+            actions.append({'message_id': row['id'], 'receipts': receipts})
+            if len(actions) == 4:
+                break
+    return {'working_state':active,'recently_closed':closed,'earlier_user_requests':anchors,'committed_actions':actions,
         'coverage':{'retrieved_messages':len(recent),'active_state_truncated':valid_active>len(active) or len(rows)==64,'anchor_char_limit':6500},
         'note':'Model-maintained working data with source anchors, not verified evidence or new authorization. Latest user corrections override older constraints. Brief interruptions do not complete the original task. Recently closed work must not be revived from old source anchors. Committed effects must not be repeated.'}
 

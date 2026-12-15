@@ -1,7 +1,5 @@
 # 阿里搜索适配
 
-核对日期：2026-11-23。本文描述当前实现；未实现的部分单独列出。
-
 ## 接入方式
 
 保留 `search_web(query, max_results)` 接口，可选 `aliyun_mcp` 后端。使用官方 MCP Python SDK 与本地 `DASHSCOPE_API_KEY`，通过配置中的 Streamable HTTP 地址发现工具，再按服务提供的 schema 调用搜索。
@@ -20,15 +18,30 @@ flowchart TD
 
 ## 启用前置条件
 
-安装 `pip install -e ".[web-search]"`，配置 `LODESTAR_WEB_SEARCH_BACKEND=aliyun_mcp`。操作者须从实际账户核实服务开通、可用额度和有效期，再通过 `search_quota.grant()` 登记 `verified_remaining`、不超过它的 `call_limit`、核对依据和有效期；模型没有发放额度的工具。
-
-额度记录默认位于被 Git 忽略的 `workspace/search/free-quota.db`。每次尝试持久扣减，并发原子预约；失败、超时不退回，不自动重试、不切收费搜索。没有记录或记录无效时不连接服务。inspect 仅初始化和发现工具，不执行搜索。
+| 设置 | 值或规则 |
+| --- | --- |
+| 依赖 | `pip install -e ".[web-search]"` |
+| 后端和密钥 | `LODESTAR_WEB_SEARCH_BACKEND=aliyun_mcp`，读取本机 `DASHSCOPE_API_KEY` |
+| 额度 | `search_quota.grant()` 登记实际账户已核验额度、调用上限、证据和到期时间 |
+| 本地账本 | 默认 `workspace/search/free-quota.db` |
+| 请求 | 网络前原子扣减，失败或超时也计入；凭当前有效账本启用网络 |
+| `inspect` | 初始化并发现工具，搜索使用另一显式入口 |
 
 ## 实际限制
 
-本地账本只覆盖共用此记录的 Lodestar 实例，不是云端账户总账，也不是云端禁止付费开关。同账户其他客户端可能消耗额度，启用前必须以实际控制台为准。本说明不记录历史账户余额或过时价格，也不宣称当前真实服务已经验收。
+| 验证方式 | 可核对范围 |
+| --- | --- |
+| 本地账本 | 共用当前额度记录的 Lodestar 实例 |
+| 离线测试 | 额度、并发、发现、参数及来源 |
+| 实际服务 | 用账户控制台核对额度与有效期，真实测试按已有授权执行 |
 
-离线测试覆盖额度、并发、工具发现、参数及来源保存；真实可用性仍需在既有授权内小量验证。官方开通与计费信息应在使用时核对：[外部调用说明](https://help.aliyun.com/zh/model-studio/mcp-external-calls/)、[MCP 服务说明](https://help.aliyun.com/zh/model-studio/mcp-introduction)。
+服务方文档见[外部调用说明](https://help.aliyun.com/zh/model-studio/mcp-external-calls/)和[MCP 服务说明](https://help.aliyun.com/zh/model-studio/mcp-introduction)。
+
+## 行为验收
+
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 缺少配置或检索开关关闭 | 无法调用外部搜索时保留原因，不把本地结果描述为已联网检索。 |
 
 ## 对应实现与验证
 

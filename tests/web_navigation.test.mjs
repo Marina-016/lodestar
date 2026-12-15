@@ -18,6 +18,36 @@ test('unavailable browser preference storage still permits a normal first paint'
   assert.doesNotThrow(()=>vm.runInNewContext(bootstrap,context));
 });
 
+test('mobile navigation confines focus, restores it on close, and releases the page on resize', () => {
+  const source = readFileSync(new URL('../lodestar/web/static/navigation.mjs', import.meta.url), 'utf8');
+  const handlers = {}, classes = new Set();
+  const doc = {activeElement: null, querySelector: key => elements[key], addEventListener: (key, fn) => handlers[key] = fn};
+  const button = () => ({getClientRects: () => [1], setAttribute(key, value) { this[key] = value; },
+    focus() { doc.activeElement = this; }});
+  const home = button(), last = button(), menu = button(), main = {}, backdrop = {};
+  const sidebar = {querySelector: () => home, querySelectorAll: () => [home, last], classList: {
+    contains: key => classes.has(key), toggle: (key, open) => open ? classes.add(key) : classes.delete(key),
+  }};
+  const elements = {'#sidebar': sidebar, '#menu': menu, '#main': main, '#nav-backdrop': backdrop};
+  const context = {document: doc, innerWidth: 480, window: {addEventListener: (key, fn) => handlers[key] = fn}};
+  vm.runInNewContext(source.slice(source.indexOf('export function trapFocus'), source.indexOf('export function initializeAppearance')).replaceAll('export function', 'function'), context);
+  context.initializeMobileNavigation();
+  menu.onclick();
+  assert.equal(main.inert, true);
+  assert.equal(menu['aria-expanded'], 'true');
+  assert.equal(doc.activeElement, home);
+  handlers.keydown({key: 'Tab', shiftKey: true, preventDefault() {}});
+  assert.equal(doc.activeElement, last);
+  handlers.keydown({key: 'Escape'});
+  assert.equal(doc.activeElement, menu);
+  assert.equal(backdrop.hidden, true);
+  menu.onclick();
+  context.innerWidth = 900;
+  handlers.resize();
+  assert.equal(main.inert, false);
+  assert.equal(menu['aria-expanded'], 'false');
+});
+
 test('narrow details and standalone paper pages restore the list position',()=>{
  for(const standalone of [false,true]){
   const source=readFileSync(new URL('../lodestar/web/static/navigation.mjs',import.meta.url),'utf8');

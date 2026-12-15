@@ -1,10 +1,10 @@
 # 项目与资料
 
-核对日期：2026-11-23。本文描述当前实现；未实现的部分单独列出。
-
 ## 项目与工作目录不是同一种许可
 
 项目保存目标、说明、状态、关联任务及 Git 工作区。主对话的工作目录另外保存当前对话的读取或修改授权；建立或绑定项目不自动授予整个仓库读写、执行和外发权限。
+
+项目详情可打开对应研究收件箱；切入项目后的收件箱可返回同一项目。工程设计的代码预览来自 Lodestar 仓库的文档实现映射。项目的 Git 工作区通过项目页单独关联。
 
 ```mermaid
 flowchart TD
@@ -19,25 +19,43 @@ flowchart TD
 
 ## Git 工作区
 
-GitHub 导入使用服务端凭据或系统已有 Git 凭据，不在网页输入密钥。只克隆所选分支的浅历史，当前深度为 50；不自动安装依赖、执行代码、拉子模块或 LFS 内容、提交或推送。工作区有未提交改动、分支不符或历史分叉时，拒绝自动覆盖。
-
-导入目录位于 Web 数据根的 `repositories/<工作区标识>/`。导入失败可能保留已登记项目和已创建文件，应保留现场并准确显示，不声称完全回滚。
+| 操作 | 当前行为 | 实现 |
+| --- | --- | --- |
+| 导入 | 克隆 GitHub 所选分支，深度 50。使用 `GITHUB_TOKEN` 或从本机 Git 凭据获取授权 | `project_workspaces.py::credential`、`clone` |
+| 工作区路径 | Web 数据目录下的 `repositories/<工作区标识>/` | `workspace_path` |
+| 同步 | 工作区干净、分支及来源一致、远端版本匹配时进行快进合并 | `sync` |
+| 导入失败 | 展示实际失败，可能保留项目或已有文件 | `web/projects.py` |
+| 执行边界 | 由受限 Git 子进程处理克隆、检出和同步；依赖安装、提交及推送属于其他显式操作 | `project_workspaces.py::_run` |
 
 ## 模型可见资料
 
-项目名称和说明、README、具体文件分别授权，默认不等于全部允许。README 按需交付的上限为 4000 字符；文件许可绑定内容摘要和 Git 提交，内容改变或撤销后旧评估不能继续沿用。
-
-资料库和索引用于在获准范围查找材料，不绕过文件许可。个人事实、项目资料、当前对话目录和工程 Markdown 分别维护，不能以其中一个入口的授权替代其他入口。
+| 资料 | 许可与范围 |
+| --- | --- |
+| 项目名称和说明 | 依绑定项目范围提供 |
+| README | 单独授权，按需读取至多 4000 字符 |
+| 指定文件 | 许可绑定内容摘要和 Git 提交；变化或撤销后重新核对 |
+| 资料库索引 | 在已允许的范围中定位资料 |
+| 工作目录、个人记忆与工程 Markdown | 按各自授权及范围处理 |
 
 ## 状态与备份
 
-项目使用修订检查避免覆盖外部修改。数据库备份包含登记信息和已保存快照，不包含真实 Git 工作区；未推送提交、未提交文件和用户连接的外部目录须单独备份。
+| 对象 | 保存与保护 |
+| --- | --- |
+| 项目登记与授权快照 | 数据库持久化，写入校验修订 |
+| 实际 Git 目录 | 单独备份未推送提交和未提交文件 |
+| 用户连接目录 | 按本地工作范围单独保存 |
+
+## 行为验收
+
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 无脏改动的工作区可快进，另有分叉的工作区 | 快进更新内容且不执行仓库钩子，分叉保留本地提交。离线回归在传输边界提供固定对象和引用，实际使用 Git 检查工作区、检出与合并。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/projects.py`、`lodestar/web/project_files.py`、`lodestar/web/vaults.py`、`lodestar/tools/project_context.py`、`lodestar/project_sources.py` |
+| 实现 | `lodestar/web/projects.py`、`lodestar/web/project_files.py`、`lodestar/web/vaults.py`、`lodestar/tools/project_context.py`、`lodestar/project_sources.py`、`lodestar/project_workspaces.py` |
 | 回归 | `tests/test_project_workspaces.py`、`tests/test_project_files.py`、`tests/test_project_context.py`、`tests/test_project_acceptance.py` |
 
 继续阅读：[记忆设计](memory-design.md)、[本地工作](local-work-assistant.md)。

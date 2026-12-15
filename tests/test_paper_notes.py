@@ -24,6 +24,7 @@ ANSWER='## OCR 方法比较\n\n| 方法 | 机制 |\n| --- | --- |\n| CTC | 序�
 NOTE={'paper_url':PAPER['url'],'topic':'OCR 识别方法对比','topics':['CTC','自回归识别'],
       'block_ids':[0,1],'value_kind':'comparison','information_gain':'new_information','value_delta':'第一次记录 CTC 对齐与 Attention 逐步生成的技术比较。','value_quote':'| CTC | 序列对齐 |',
       'user_state':'questioned','state_quote':'这个机制我还没听懂','user_quote':'这个机制我还没听懂','answer_quote':'CTC 用序列对齐识别'}
+PAPER_REFERENCE = '论文资料（用户明确引用；以下是元数据，不代表已经阅读全文）\n标题：OCR 学习论文\n链接：'+PAPER['url']
 
 
 class PaperNotesTests(unittest.TestCase):
@@ -113,7 +114,7 @@ class PaperNotesTests(unittest.TestCase):
             callbacks['on_text'](text)
             return {**context,'papers':[PAPER],'answer':text,'grounding':{},'dialogue_events':[]}
         with patch('lodestar.agent.dialogue.gather',side_effect=gather) as foreground:
-            run=self.app.submit('main',QUESTION,'failed-audit')
+            run=self.app.submit('main',QUESTION,'failed-audit',reference_text=PAPER_REFERENCE)
             with self.app.lock:
                 first=self.app.workers.get(run)
             if first:first.join(3)
@@ -153,6 +154,9 @@ class PaperNotesTests(unittest.TestCase):
             _,_,_,repeat=self.pair(ws,answer=quote+' 继续保持冻结。')
             self.assertEqual(self.save(ws,repeat,[{**candidate,'topic':'同一结论','value_quote':quote}]),[])
         self.assertIsNone(paper_notes._quote_anchor('计算 `a**b**c` 的值。','计算 `abc` 的值。'))
+        self.assertEqual(paper_notes._quote_anchor('实验前先==核对数据口径==再比较。','先核对数据口径再比较'),
+                         '先==核对数据口径==再比较')
+        self.assertIsNone(paper_notes._quote_anchor('保留 `==x==` 的值。','保留 `x` 的值。'))
 
     def test_rerun_is_idempotent_and_does_not_overwrite_prior_note(self):
         with self.app.workspace() as ws,ws.conn:
@@ -532,7 +536,7 @@ class PaperNotesTests(unittest.TestCase):
             callbacks['on_text'](answer)
             return {**context,'papers':[PAPER], 'answer':answer,'grounding':{},'dialogue_events':[]}
         with patch('lodestar.agent.dialogue.gather',side_effect=gather):
-            run=self.app.submit('main',QUESTION,'automatic-study-note')
+            run=self.app.submit('main',QUESTION,'automatic-study-note',reference_text=PAPER_REFERENCE)
             deadline=time.monotonic()+5
             while time.monotonic()<deadline:
                 value=self.app.events(run,0)

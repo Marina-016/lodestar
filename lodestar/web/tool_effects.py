@@ -7,7 +7,7 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS web_tool_effects (
  conversation_id TEXT NOT NULL, user_message_id INTEGER NOT NULL, tool TEXT NOT NULL,
  signature TEXT NOT NULL, result TEXT NOT NULL,
  PRIMARY KEY(conversation_id,user_message_id,tool,signature))'''
-MUTATIONS = {'create_task','create_artifact','write_file','edit_file','remove_file','run_local_command','manage_schedule'}
+MUTATIONS = {'optimize_code','create_task','create_artifact','write_file','edit_file','remove_file','run_local_command','manage_schedule'}
 RESULT_KEYS = {'id','name','format','kind','path','size','digest','applied','change_id','download_url','preview_url',
                'status','exit_code','title','revision','starts_at','ends_at','unchanged','run_id','submitted','external_retrieval'}
 

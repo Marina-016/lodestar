@@ -18,9 +18,9 @@
 <div class="app">
   __NAVIGATION__
   <main id="main" class="library-main">
-    <header class="topbar">__SIDEBAR_REOPEN__<button class="icon-button mobile-menu" id="menu" aria-label="打开导航" aria-expanded="false"><svg><use href="#i-menu" /></svg></button><div class="breadcrumb"><span id="page-name"></span><span class="divider">/</span><span id="space-subtitle">我的工作空间</span></div><a id="return-chat" class="subtle" href="/">回到对话</a></header>
+    <header class="topbar">__SIDEBAR_REOPEN__<button class="icon-button mobile-menu" id="menu" aria-label="打开导航" aria-expanded="false"><svg><use href="#i-menu" /></svg></button><div class="breadcrumb"><span id="page-name"></span><span class="divider">/</span><span id="space-subtitle">我的工作空间</span></div><a id="return-chat" class="subtle" href="/">回到对话</a>__PAGE_REFRESH__</header>
     <div class="library-scroll">
-      <div class="library-heading"><div><h1 id="page-title"></h1><p id="page-description"></p></div><div class="library-actions"><button id="connect-local" class="secondary" hidden>连接本地</button><button id="import-project" class="secondary" hidden>从 GitHub 导入</button><button id="add-entry" class="primary"></button></div></div>
+      <div class="library-heading"><div><h1 id="page-title"></h1><p id="page-description"></p></div><div class="library-actions"><button id="connect-local" class="secondary" hidden>连接本地</button><button id="import-project" class="secondary" hidden>从 GitHub 导入</button><button id="add-entry" class="primary"></button><button type="button" data-arxiv class="primary" aria-haspopup="dialog" hidden><svg><use href="#i-book" /></svg>找 arXiv 论文</button></div></div>
       <div id="page-notice" class="library-notice" role="status" hidden></div>
       <div class="library-tools"><div class="library-search-field"><label class="sr-only" for="library-search">搜索</label><input id="library-search" type="search" maxlength="200" placeholder="搜索内容…" /></div><label id="library-status-label" class="sr-only" for="status-filter">状态</label><select id="status-filter"></select><label class="sr-only" for="project-filter">所属项目</label><select id="project-filter" hidden></select>
         <div id="paper-toolbar-actions" hidden>

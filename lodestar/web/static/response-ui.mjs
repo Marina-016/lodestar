@@ -1,6 +1,8 @@
 import { escape as esc } from './markdown.mjs';
 
 const phases={
+  optimize_code:['核对实现与改动范围','检查代码版本、替换位置与可用的语法检查'],
+  await_code_review:['请审阅代码差异','确认后才会修改文件，验证命令会单独请求许可'],
   await_command_approval:['这一步需要你确认','核对输入框上方的完整命令，批准后 lolo 会接着做'],
   run_local_command:['正在执行你批准的命令','完成后会展示实际输出'],
   read_file:['看看文件里怎么写的','正在读取授权目录中的文件'],
@@ -28,7 +30,7 @@ export function waitingCopy(phase='model_request', elapsed=0) {
 }
 export function waitingHTML() {
   const copy=waitingCopy();
-  return `<div class="response-wait" role="status"><div class="wait-spark" aria-hidden="true"><span>✦</span><i>✧</i><b>·</b></div><div class="wait-copy"><strong data-wait-title>${copy.title}</strong><span data-wait-detail>${copy.detail}</span><div class="wait-lines" aria-hidden="true"><i></i><i></i><i></i></div></div><span class="wait-elapsed" data-wait-elapsed aria-label="已等待">0 秒</span></div>`;
+  return `<div class="response-wait"><div class="wait-spark" aria-hidden="true"><span>✦</span><i>✧</i><b>·</b></div><div class="wait-copy"><strong data-wait-title role="status">${copy.title}</strong><span data-wait-detail>${copy.detail}</span><div class="wait-lines" aria-hidden="true"><i></i><i></i><i></i></div></div><span class="wait-elapsed" data-wait-elapsed aria-label="已等待">0 秒</span><pre class="wait-thinking" tabindex="0" aria-label="模型正在思考的内容" hidden></pre></div>`;
 }
 export function updateWaiting(root,phase,elapsed) {
   const card=root?.querySelector('.response-wait'); if(!card) return;
@@ -37,7 +39,7 @@ export function updateWaiting(root,phase,elapsed) {
   card.querySelector('[data-wait-detail]').textContent=copy.detail;
   card.querySelector('[data-wait-elapsed]').textContent=Math.floor(elapsed)+' 秒';
 }
-const reasons={tool_protocol:'这一步没有做完。已完成的内容会保留，可以点「重新生成」再试。',timeout:'这次等得太久了。可以点「重新生成」再试。',
+const reasons={action_incomplete:'模型没有完成所说的操作，请核对执行记录后重试。',tool_protocol:'这一步没有做完。已完成的内容会保留，可以点「重新生成」再试。',timeout:'这次等得太久了。可以点「重新生成」再试。',
   authentication:'当前模型暂时无法使用。请打开模型设置检查连接，或选择其他模型。',
   rate_limit:'现在请求较多，请稍等一会儿再试。',
   request_rejected:'这次请求没能完成。可以重新生成，或换一种说法。',

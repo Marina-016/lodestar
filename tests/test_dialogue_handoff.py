@@ -81,6 +81,32 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(result['grounding']['tool_dispatches'], 0)
         self.assertEqual(self.llm.dialogue_step.call_count, 1)
 
+    def test_quoted_or_declined_live_lookup_stays_in_the_normal_dialogue_loop(self):
+        self.llm.dialogue_step.return_value = answer('按你给的文字回答。')
+        for text in ('把“请搜索最新 Codex 论文”翻译成英文',
+                     '不要重新检索，解释最新 Codex 论文是谁提出的'):
+            with self.subTest(text=text), patch('lodestar.tools.registry.call_tool') as tool:
+                result = gather(self.ws, self.llm, {'message': text, 'papers': []})
+                tool.assert_not_called()
+                self.assertEqual(result['grounding']['tool_dispatches'], 0)
+                self.assertFalse(retrieval_requested(text))
+        self.assertTrue(retrieval_requested('请搜索关于“交互中断”的论文'))
+
+    def test_retry_of_an_older_question_reads_history_before_its_original_position(self):
+        agent = ConversationAgent(self.ws, self.llm)
+        cid = agent.start()
+        from lodestar.memory import repo
+        repo.add_message(self.ws.conn, cid, 'assistant', 'ORIGINAL_CONTEXT')
+        original = repo.add_message(self.ws.conn, cid, 'user', '请重新说明。')
+        with self.ws.conn:
+            self.ws.conn.executemany("INSERT INTO messages(conversation_id,role,content,created_at) VALUES(?, 'user', ?, '2026-12-01')",
+                                     ((cid, 'LATER_CONTEXT') for _ in range(205)))
+        self.llm.dialogue_step.return_value = answer('已按原上下文回答。')
+        agent.turn(cid, original['content'], reuse_user_message_id=original['id'], track_exposure=False)
+        messages = self.llm.dialogue_step.call_args.args[1]
+        self.assertIn('ORIGINAL_CONTEXT', messages[0]['content'])
+        self.assertNotIn('LATER_CONTEXT', messages[0]['content'])
+
     def test_repair_rejects_mutating_calls_even_if_gateway_ignores_tool_allowlist(self):
         from unittest.mock import Mock
         handler = Mock(return_value={'ok':True})

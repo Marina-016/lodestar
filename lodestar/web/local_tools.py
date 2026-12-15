@@ -3,8 +3,28 @@ import re
 
 from lodestar.web import local_files as files,local_artifacts,local_commands,html_design
 
-def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution_policy=None,on_progress=None):
+def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution_policy=None,on_progress=None,reference_text=""):
     item_id=item['id']
+    reads = {}
+    stopped = False
+
+    def stop_writes():
+        nonlocal stopped
+        stopped = True
+
+    def writable():
+        if stopped:
+            raise ValueError('这轮的改动或验证已停止，不再写入或执行命令')
+
+    def optimize(args):
+        from lodestar.web import optimization
+        writable()
+        try:
+            return optimization.optimize(app, item_id, run_id, args, reads, reference_text or '',
+                check_cancel, on_progress, (execution_policy or {}).get('external_retrieval') == 'blocked', stop_writes)
+        except OSError as exc:
+            raise ValueError('本地优化中断，请核对文件改动记录：' + type(exc).__name__) from None
+
     def info(args):
         with app.workspace() as ws:
             result = {'workspace':files.info(ws,item_id),'artifact_formats':list(local_artifacts.FORMATS),
@@ -42,6 +62,7 @@ def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution
             return [name for name in set(claims) if not ws.conn.execute("SELECT 1 FROM local_artifacts WHERE item_id=? AND lower(name)=lower(?) AND status='ready'",(item_id,name)).fetchone()]
     def call(function,args,*,write=False):
         check_cancel()
+        if write: writable()
         if write and not user_authored:raise ValueError('后台研究不能修改用户的本地文件')
         with app.lock,app.workspace() as ws,ws.conn:
             if app.closing:raise ValueError('服务正在关闭')
@@ -53,6 +74,11 @@ def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution
     def read(args):
         result=call(files.read,args)
         if local_commands.redact(result['content'])!=result['content']:raise ValueError('文件包含凭据片段，不会发送给模型')
+        if result['editable'] and user_authored:
+            key = (result['path'],result['digest'])
+            chunks = reads.pop(key, [])
+            chunks.append(result['content'].replace('\r\n','\n'))
+            reads[key] = chunks
         return result
     def search(args):
         result=call(files.search,args)
@@ -66,6 +92,7 @@ def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution
         return call(files.edit,{**args,'run_id':run_id},write=True)
     def remove(args):return call(files.remove,{**args,'run_id':run_id},write=True)
     def artifact(args):
+        writable()
         check_cancel()
         if local_commands.redact(args['content'])!=args['content']:raise ValueError('产物内容包含凭据片段')
         with app.lock,app.workspace() as ws,ws.conn:
@@ -75,6 +102,7 @@ def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution
             app.record_action(ws,run_id,{'action':'local_artifact','id':value['id'],'name':value['name'],'format':value['format'],'path':value['path']})
             return value
     def command(args):
+        writable()
         if not user_authored or (execution_policy or {}).get('external_retrieval')=='blocked':raise ValueError('这轮不能运行系统命令')
         return local_commands.request(app,item_id,run_id,args,check_cancel,on_progress)
     def command_status(args):
@@ -98,6 +126,8 @@ def tools(app,item,run_id,check_cancel,definition,*,user_authored=True,execution
         'read_file':definition('Read bounded lines of a UTF-8 file or extracted Word text from the connected root. Returns a digest for safe editing. Word text extraction does not preserve layout; do not overwrite .docx through write_file.',
             {'path':path,'start_line':{'type':'integer','minimum':1},'line_count':{'type':'integer','minimum':1,'maximum':1000}},read,['path'])})
     if work['mode']=='write' and user_authored:
+        from lodestar.web import optimization
+        result['optimize_code'] = optimization.definition(definition, optimize)
         result.update({
             'write_file':definition('Create or rewrite one code/text file in the user-approved root. Read existing files first and supply their digest as base_digest; empty digest creates only a missing file. Each change has a durable diff and backup. Do not overwrite from a truncated read; use edit_file for focused changes. Never write credentials.',
                 {'path':path,'content':{'type':'string','maxLength':85000},'base_digest':sha},write,['path','content','base_digest']),

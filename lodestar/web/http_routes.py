@@ -1,6 +1,9 @@
 """HTTP resources and thin API adapters; application state stays in WebApp."""
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlencode
+import hashlib
+from functools import lru_cache
 import os
 import threading
 
@@ -8,11 +11,11 @@ from lodestar.chat_settings import configure
 from lodestar.providers.capabilities import reasoning_choices
 from lodestar.memory import learning, repo
 from lodestar.web import memory, projects
-from lodestar.web.navigation import BRAND_ICON, render, reopen_button
+from lodestar.web.navigation import BRAND_ICON, refresh_link, render, reopen_button
 
 Conflict = memory.MemoryBusy
 STATIC = Path(__file__).parent / 'static'
-PAGES = {'/':'index.html', '/memory':'library.html', '/papers':'library.html',
+PAGES = {'/':'index.html', '/agenda':'agenda.html', '/memory':'library.html', '/papers':'library.html',
          '/projects':'library.html', '/engineering':'engineering.html', '/research':'workbench.html', '/history':'history.html'}
 
 # An explicit allowlist prevents arbitrary files from becoming HTTP resources.
@@ -22,6 +25,7 @@ ASSETS = (
     '/engineering.mjs',
     '/engineering-view.mjs',
     '/engineering-handoff.mjs',
+    '/database-schema.mjs',
     '/math.mjs',
     '/math.bundle.mjs',
     '/math-notices.txt',
@@ -33,6 +37,7 @@ ASSETS = (
     '/message-view.mjs',
     '/actions.mjs',
     '/agenda.mjs',
+    '/agenda-page.mjs',
     '/agenda.css',
     '/app.mjs',
     '/companion.mjs',
@@ -48,6 +53,7 @@ ASSETS = (
     '/library.css',
     '/library.mjs',
     '/local-work.css',
+    '/arxiv-picker.mjs',
     '/local-work.mjs',
     '/lolo-avatar.png',
     '/lolo-companion.png',
@@ -75,6 +81,13 @@ ASSETS = (
     '/workbench.mjs',
 )
 
+@lru_cache(maxsize=96)
+def asset_version(path, modified_ns, size):
+    # Hash once per file version. The cache key changes on a local rebuild.
+    body = path.read_bytes()
+    return body, '"' + hashlib.sha256(body).hexdigest() + '"'
+
+
 def asset_mime(path):
     if path.endswith('.png'):
         return 'image/png'
@@ -87,8 +100,13 @@ ASSET_MIMES = {path: asset_mime(path) for path in ASSETS}
 
 def get(handler, path, query):
     app = handler.server.app
+    if path == '/' and 'agenda' in query:
+        params = {key: query[key][0] for key in ('item', 'day', 'entry', 'new') if key in query}
+        target = '/agenda' + ('?' + urlencode(params) if params else '')
+        return handler.respond(b'', 302, headers={'Location':target})
     if path in PAGES:
         page = (STATIC/PAGES[path]).read_text(encoding='utf-8').replace('__TOKEN__', app.token)
+        page = page.replace('__PAGE_REFRESH__', refresh_link(path, query))
         with app.workspace() as ws:
             items = app.task_list(ws)
         page = page.replace('__NAVIGATION__', render(path, items, query.get('item', ['main'])[0],
@@ -99,14 +117,23 @@ def get(handler, path, query):
     if path == '/favicon.ico':
         return handler.respond(b'',302,mime='image/svg+xml',headers={'Location':BRAND_ICON})
     if path in ASSET_MIMES:
-        return handler.respond((STATIC/path[1:]).read_bytes(), mime=ASSET_MIMES[path])
+        file = STATIC/path[1:]
+        stat = file.stat()
+        body, etag = asset_version(file, stat.st_mtime_ns, stat.st_size)
+        unchanged = handler.headers.get('If-None-Match') == etag
+        return handler.respond(b'' if unchanged else body, 304 if unchanged else 200,
+                               mime=ASSET_MIMES[path], headers={'ETag':etag})
     if path in ('/api/local-work','/api/local-files','/api/local-file','/api/local-search','/api/local-change','/api/local-command'):
         try:
             from lodestar.web import local_files,local_commands
             item_id=query.get('item',['main'])[0]
             with app.lock,app.workspace() as ws:
                 app.item(ws,item_id)
-                if path.endswith('work'):value=local_files.state(ws,item_id)
+                if path.endswith('work'):
+                    value=local_files.state(ws,item_id)
+                    review=app.code_reviews.get(item_id)
+                    if review and not review['signal'].is_set():
+                        value['review']=review['view']
                 elif path.endswith('files'):value=local_files.listing(ws,item_id,query.get('path',[''])[0],int(query.get('depth',['2'])[0]))
                 elif path.endswith('file'):value=local_files.read(ws,item_id,query.get('path',[''])[0],start_line=int(query.get('start',['1'])[0]),line_count=int(query.get('lines',['1000'])[0]))
                 elif path.endswith('search'):value=local_files.search(ws,item_id,query.get('query',[''])[0],query.get('path',[''])[0])
@@ -140,12 +167,23 @@ def get(handler, path, query):
             return handler.respond({'error':str(exc)},400)
         except OSError:
             return handler.respond({'error':'无法访问本地文件，请检查目录权限、文件占用和磁盘空间'},400)
-    if path in ('/api/engineering', '/api/engineering-document', '/api/engineering-history'):
+    if path == '/api/engineering-schema':
+        from lodestar.web import database_schema
+        from lodestar.web.engineering import EngineeringStore
+        return handler.respond(database_schema.snapshot(
+            app.config.db_path, EngineeringStore(app.config.workspace_dir).history_db))
+    if path in ('/api/engineering', '/api/engineering-document', '/api/engineering-history',
+                '/api/engineering-source', '/api/engineering-alignment'):
         from lodestar.web.engineering import EngineeringStore
         store = EngineeringStore(app.config.workspace_dir)
         try:
+            if path.endswith('alignment'):
+                name = query.get('path', [''])[0]
+                store._path(name)
+                return handler.respond(app.engineering_alignment.status(store, name) or {})
             with app.lock:
                 if path == '/api/engineering': value = store.catalog(query.get('query', [''])[0])
+                elif path.endswith('-source'): value = store.read_source(query.get('doc',[''])[0],query.get('path',[''])[0])
                 elif path.endswith('history'): value = store.history(query.get('path', [''])[0], query.get('revision', [''])[0])
                 else: value = store.detail(query.get('path', [''])[0])
             return handler.respond(value)
@@ -157,9 +195,12 @@ def get(handler, path, query):
         return handler.respond(app.term_help.get(query.get('item',['main'])[0],query.get('id',[''])[0]))
     if path == '/api/agenda':
         from lodestar.web import agenda
-        with app.workspace() as ws:
+        with app.workspace() as ws,ws.conn:
+            ws.conn.execute('BEGIN')
             if query.get('context')==['1']:return handler.respond(agenda.context(ws))
-            return handler.respond(agenda.catalog(ws,status=query.get('status',['open'])[0],query=query.get('query',[''])[0],from_date=query.get('from',[None])[0],until_date=query.get('to',[None])[0]))
+            return handler.respond(agenda.catalog(ws,status=query.get('status',['open'])[0],query=query.get('query',[''])[0],
+                from_date=query.get('from',[None])[0],until_date=query.get('to',[None])[0],
+                offset=int(query.get('offset',['0'])[0]),previews=query.get('previews')==['1']))
     if path == '/api/artifact-review':
         from lodestar.web import local_artifacts, artifact_review
         with app.workspace() as ws:
@@ -284,25 +325,48 @@ def get(handler, path, query):
         with app.workspace() as ws:
             return handler.respond({'items': app.task_list(ws)})
     if path == '/api/events':
-        return handler.respond(app.events(query.get('run',[''])[0],int(query.get('after',['0'])[0])))
+        return handler.respond(app.events(query.get('run',[''])[0],int(query.get('after',['0'])[0]),
+                                          int(query.get('thinking',['0'])[0])))
     return handler.respond({'error':'页面不存在'},404)
 
 
 def post(handler, path, data):
     app = handler.server.app
+    if path == '/api/arxiv-papers':
+        from lodestar.web.arxiv_picker import lookup
+        result = lookup(app.config, data.get('query'))
+        return handler.respond(result, 503 if result.get('error') else 200)
     if path == '/api/retrieval-probe':
         from lodestar.web.retrieval_status import snapshot
         with app.lock:
             if app.closing: raise Conflict('服务正在关闭')
             app.retrieval_probe.start(enabled=app.config.search_mode!='mock')
         with app.workspace() as ws:return handler.respond(app.retrieval_probe.annotate(snapshot(ws,arxiv_path=app.retrieval_probe.path)),202)
-    if path in ('/api/engineering-document', '/api/engineering-preview'):
+    if path in ('/api/engineering-document', '/api/engineering-preview', '/api/engineering-alignment'):
         from lodestar.web.engineering import EngineeringStore
         store = EngineeringStore(app.config.workspace_dir)
         try:
             with app.lock:
                 if app.closing: raise Conflict('服务正在关闭')
-                value = store.preview(data) if path.endswith('preview') else store.save(data)
+                if path.endswith('preview'):
+                    value = store.preview(data)
+                elif path.endswith('alignment'):
+                    doc = store.detail(data.get('path'))
+                    active = app.engineering_alignment.status(store, doc['path'])
+                    if active and active['status'] in ('queued','planning','testing'):
+                        return handler.respond(active)
+                    value = app.engineering_alignment.enqueue(store, doc) or {}
+                else:
+                    previous = None if data.get('create') else store.detail(data.get('path'))
+                    value = store.save(data)
+                    if previous and previous['content'] != value['content']:
+                        try:
+                            state = app.engineering_alignment.enqueue(store, value, previous)
+                        except OSError:
+                            state = {'status':'failed','path':value['path'],'digest':value['digest'],
+                                     'message':'文档已保存，无法写入自动对齐任务，请检查本地目录后重试。'}
+                        if state:
+                            value['alignment'] = state
             return handler.respond(value)
         except Conflict:
             raise
@@ -315,7 +379,8 @@ def post(handler, path, data):
         with app.lock,app.workspace() as ws,ws.conn:
             if app.closing:raise Conflict('服务正在关闭')
             item=app.item(ws,data.get('source_item','main'))
-            return handler.respond(agenda.save(ws,data,source_item=item['id']))
+            saved=agenda.save(ws,data,source_item=item['id'])
+        return handler.respond(saved)
     if path == '/api/companion/desktop':
         from lodestar.desktop import launch
         action = data.pop('action', 'show')
@@ -388,7 +453,7 @@ def post(handler, path, data):
             return handler.respond(app.term_help.submit(data),202)
         except ValueError as exc:
             return handler.respond({'error':str(exc)},400)
-    if path in ('/api/local-workspace','/api/local-file','/api/local-undo','/api/local-command-decision','/api/local-command-cancel'):
+    if path in ('/api/local-workspace','/api/local-file','/api/local-undo','/api/local-command-decision','/api/local-command-cancel','/api/local-review'):
         try:
             from lodestar.web import local_files,local_commands
             item_id=data.get('item','main')
@@ -398,6 +463,9 @@ def post(handler, path, data):
                 if path.endswith('workspace'):value=local_files.configure(ws,item_id,data)
                 elif path.endswith('file'):value=local_files.write(ws,item_id,data.get('path'),data.get('content'),base_digest=data.get('base_digest',''))
                 elif path.endswith('undo'):value=local_files.undo(ws,item_id,data.get('id'))
+                elif path.endswith('review'):
+                    from lodestar.web import optimization
+                    value=optimization.decide(app,ws,item_id,data.get('id'),data.get('approve'))
                 elif path.endswith('decision'):value=local_commands.decide(ws,item_id,data.get('id'),data.get('approve'))
                 else:value=local_commands.cancel(ws,item_id,data.get('id'))
                 return handler.respond(value)

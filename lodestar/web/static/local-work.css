@@ -17,3 +17,39 @@
 .local-open{display:inline-flex;align-items:center;gap:4px;padding:7px 9px;border-radius:7px;color:var(--accent,#0071e3);font-size:12px;font-weight:550;text-decoration:none;white-space:nowrap;flex-shrink:0}
 .local-open:hover{background:var(--surface,#f3f5f7)}
 .local-open:focus-visible{outline:2px solid var(--focus-border,#0071e3);outline-offset:2px}
+
+#local-command-requests.has-review {max-height: min(52dvh,560px);border-color:#dcdfea;box-shadow:0 6px 28px #2427480a;padding:0 20px;overscroll-behavior:contain}
+.code-review {font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.code-review header,.code-review footer {display:flex;align-items:center;gap:12px;padding:12px 0;position:sticky;background:white;z-index:1}
+.code-review header {top:0;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
+.code-review footer {bottom:0;justify-content:flex-end;border-top:1px solid var(--line)}
+.code-review header code {color:#505690;font:12px Consolas,monospace}
+.code-review blockquote {margin:12px 0;padding:4px 12px;border-left:2px solid #abaee7;color:var(--secondary)}
+.code-review small {color:var(--muted)}
+#local-command-requests .diff-view,.local-dialog .diff-view {padding:10px 0;white-space:pre;display:grid;grid-auto-rows:auto;font-size:0;line-height:0;background:#f7f8fa;border:1px solid #eceef4;max-height:none}
+.diff-view span {padding:0 12px;font:12px/1.8 Consolas,monospace;min-height:1.8em;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff-file {color:#53596c}
+.diff-range {background:#eceefa;color:#48538e}
+.diff-add {background:#e1f6ed;color:#155f4c}
+.diff-del {background:#fce8e9;color:#932f43}
+.action-receipts .optimization-result {display:block;margin-top:10px;color:var(--secondary);font-size:12px}
+.optimization-result table {border-collapse:collapse;width:min(100%,430px);font-variant-numeric:tabular-nums;margin:8px 0}
+.optimization-result td,.optimization-result th {padding:6px 10px;text-align:right;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.optimization-result th:first-child {text-align:left}
+.optimization-result span {display:block}
+@media(max-width:650px){#local-command-requests.has-review{padding:0 12px;max-height:45dvh}.local-dialog>nav{gap:10px;overflow-x:auto}.code-review header{gap:4px}}
+
+body:has(#local-command-requests:not([hidden])) .lolo-companion {visibility:hidden}
+.code-review header button {margin-left:auto}
+.code-review header code {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.chat-workspace dialog.expanded-review {width:min(1120px,96vw);height:94dvh}
+.expanded-review[open] {display:flex;flex-direction:column}
+.expanded-review header strong {overflow-wrap:anywhere;font:14px Consolas,monospace}
+.expanded-review header form {flex:none}
+.local-dialog.expanded-review .diff-view {margin:0 14px 14px;overflow:auto;flex:1;align-content:start}
+.local-dialog.expanded-review .diff-view span {font-size:14px}
+.optimization-result {padding:14px 16px;background:#f7f8fb;border-radius:12px;max-width:550px}
+.optimization-result>strong {display:block;font-size:13px;color:var(--ink);margin-bottom:6px}
+.optimization-result .proof-links {display:flex;gap:14px;flex-wrap:wrap}
+.optimization-result .proof-links button {font-size:12px;color:var(--secondary);text-decoration:underline;text-underline-offset:3px;text-decoration-color:#b4bbca}
+@media(max-width:650px){#local-command-requests.has-review .subtle{padding:6px}.code-review header strong{font-size:12px}}

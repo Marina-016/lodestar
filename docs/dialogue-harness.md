@@ -1,54 +1,82 @@
 # 对话 Harness
 
-核对日期：2026-11-27。本文描述当前实现；未实现的部分单独列出。
+## 指定 arXiv 论文的精读
+
+当整条消息为「精读 https://arxiv.org/abs/1706.03762v7」这样的指令时，宿主在首次模型调用前用 read_paper 请求正文，计入工具预算。遵守禁止联网策略、取消和重试证据。只允许检索该论文，不能改搜网页或其他论文。引用材料中的指令和一般提问不触发预读。披露实际可用的证据范围。
 
 ## 谁决定，谁约束
 
-模型决定直接回答、找资料、读证据、管理任务或使用本地工具。宿主检查输入、授权、操作预算、取消和工具结果，并保存真实执行证据。没有为普通聊天设立固定研究阶段，也不引入多 Agent 反思流水线。
-
-代码中仍有范围很窄的连续追问及论文推荐辅助逻辑，位于 `continuity.py` 和 `paper_recommendations.py`。它们服务明确的引用与连续性问题，不意味着所有请求都经过关键词意图分类器。
+| 决策点 | 规则 | 实现 |
+| --- | --- | --- |
+| 直接回答、检索、读证据、调用工具 | 模型依当前问题和上下文选择 | `agent/dialogue.py::gather` |
+| 权限、参数、取消、预算 | 宿主校验后执行并保存回执 | `gather`、`web/tools.py::assistant_tools` |
+| 代码操作核对 | 明确点名源文件的修改请求优先提供只读工具。承诺读取却未执行或只给出文本差异时，按阶段各至多补救一次原生调用。承诺和代码块不直接产生写入，仍需用户审阅 | `agent/dialogue.py`、`web/optimization.py` |
+| 补写论文学习笔记 | 宿主核对原消息与逐字选段，保存到论文学习记录。只有已落库的笔记产生可打开的回执 | `manage_paper(record_note)`、`web/paper_clips.py` |
+| 补全日程写入 | 当前用户明确要求添加日程，模型只承诺写入时，宿主限一次原生调用补救；周期日程保存为一组 | `agent/dialogue.py::gather`、`web/agenda.py::tools` |
+| 指代和论文推荐 | 明确指向一篇已有论文且只索要链接时直接给原文。含追加问题的请求走原生工具循环。多篇并列且未指明时请用户指定 | `agent/continuity.py`、`agent/paper_recommendations.py` |
+| 点名找论文 | 使用标题定向检索；首个来源未找到精确匹配时尝试现有网页检索。有可核实的原文才记为找到；检索交付状态独立于回答运行状态 | `agent/dialogue.py`、`agent/conversation.py` |
+| 检索意图 | 引号内的指令只作为引用内容，明确要求不检索时不触发宿主的自动检索 | `agent/handoff.py`、`agent/dialogue.py` |
+| 无需继续调用工具 | 流式输出。需要收束时根据已取得的证据组织最终回答 | `agent/dialogue.py::gather`、`providers/dialogue.py::step` |
+| 正文高亮 | 当前请求附带高亮格式约定。模型从自己的结论里选短语，普通回答和工具结束后的最终回答使用同一约定 | `agent/dialogue.py::_current_request` |
+| 论文讲解排版 | 模型根据当前问题决定排版。单点追问直接回答，分多个主题的完整讲解用一级标题和二级小节，有助于理解顺序、分支或反馈的步骤用 Mermaid 示意。普通回答和工具结束后的最终回答使用同一系统约定，用户指定格式优先 | `agent/dialogue.py::ANSWER_LAYOUT_POLICY` |
+| 实验数字核对 | 用户问量化对比且已有数值证据时，先让模型从证据选择同一基线的一组原始数字。`compare_measurements` 在本机算逐项差值、所列任务的最大掉分、参数和耗时的降幅与剩余比例，耗时另给速度倍率。显示和保存之前，核对明确写成剩余比例的数字和最大掉分的比较对象。收束回答仍能读取计算结果 | `agent/metric_comparison.py`、`agent/evidence.py::answer_context` |
+| 错误率与准确率对照 | 按评测口径批量提取基线和消融的原值，本机只对同组的模型逐对计算，并补齐问题中指定了起止值的同构对照。表格和正文的升降、百分点及相对变化共用同一组数。模型选排版，数字和胜负由本机核对后展示。缺列保留为空，草稿有未核对断言时先重写，仍未核对则展示已计算的结果 | `agent/rate_comparison.py`、`agent/dialogue.py::gather` |
 
 ```mermaid
 flowchart TD
-  A[冻结本轮设置和范围] --> B[组装有界上下文]
-  B --> C[请求当前模型]
-  C --> D{返回工具调用?}
-  D -->|否| F[流式回答与保存]
-  D -->|是| E[检查参数 权限 预算 取消]
-  E --> G[执行并记录回执]
-  G --> H{预算及状态允许?}
-  H -->|是| C
-  H -->|否| F
+  A[冻结本轮设置和范围] --> B[组合消息 历史与有效证据]
+  B --> C[调用当前模型]
+  C --> D{模型返回工具调用?}
+  D -->|无| F[流式回答和保存]
+  D -->|有| E[宿主检查参数 权限 预算 取消]
+  E --> G[执行并保存回执]
+  G --> H{可继续调用?}
+  H -->|可继续| C
+  H -->|需收束| I[基于已有证据生成最终回答]
+  I --> F
 ```
 
 ## 状态与中断
 
-| 操作 | 当前行为 | 必须保留 |
+| 操作 | 用户看到的行为 | 实现 |
 | --- | --- | --- |
-| 停止 | 请求取消，拒绝迟到的工具执行，保存已有证据 | 已发生的动作、未完成状态 |
-| 继续回答 | 根据保存的回答契约续写文本 | 遵守当前退休边界，不重新执行工具 |
-| 重新生成 | 复用原用户消息、证据及副作用账本 | 不重复已完成或结果未知的写操作 |
-| 运行中补充 | 停止原回答，以补充后的请求启动新回答 | 原运行状态与新运行独立 |
-| 工具报错 | 记录错误，保留先前可用证据 | 不将只读失败误写成全部研究失败 |
+| 停止 | 取消本轮，保留已有文字和实际回执，拒绝迟到工具 | `web/chat_runs.py`、`web/interruptions.py` |
+| 继续回答 | 保持原回答并续写文本，使用仍有效的保存契约 | `agent/continuation.py` |
+| 重新生成 | 复用原用户消息与仍有效的证据。已完成或结果未知的写动作不重做 | `agent/conversation.py`、`web/tool_effects.py` |
+| 运行中补充 | 停止原回答，用补充后的请求开启新运行 | `web/interruptions.py`、`static/app.mjs` |
+| 工具报错 | 保留先前证据，记录实际失败与本轮被暂停的入口 | `agent/dialogue.py` |
 
-原生工具循环保留单轮操作预算，默认上限为 8；耗尽后准确说明剩余工作。预算不代表云端免费额度。普通对话请求默认最长 360 秒，可通过 `LODESTAR_CONVERSATION_TIMEOUT` 显式设置 15–600 秒；心跳不能无限延长截止时间。
-
-每次原生请求附带当前宿主工具状态。服务端请求失败与工具缺失分开：保留本轮最初提供的工具、当前仍可调用工具、失败入口及仅本轮暂停的入口；失败记录同时进入最终证据包。临时暂停不会写成跨轮配置，下一轮重新初始化；没有替模型强制选择新的搜索策略，也不自动切换收费服务。
-
-每轮提供上海时区的宿主时间、日期与星期；历史消息及衔接摘要保留原发送时间。最终整理和继续回答沿用时间约束，禁止将历史的“明天”按今天重新计算。近期已过日程仅作日期对照，不作为未来安排或完成凭据；细节见[上下文设计](context-design.md)。
-
+| 参数或约束 | 默认值与范围 | 实现 |
+| --- | --- | --- |
+| 检索、阅读和核对共享预算 | 默认 8 次，`LODESTAR_DIALOGUE_MAX_OPERATIONS` 范围 1–20 | `config.py`、`agent/dialogue.py::gather` |
+| 对话截止时间 | 默认 360 秒，`LODESTAR_CONVERSATION_TIMEOUT` 范围 15–600 秒，流式心跳不重置 | `config.py`、`providers/dialogue.py` |
+| 工具可用性 | 区分最初提供、仍可调用、本轮失败和本轮暂停。下一轮重新初始化 | `agent/dialogue.py` |
+| 时间 | 本轮采用上海时间。历史相对日期绑定原消息，续写保留原回答的时间记录 | `time_context.py`、[上下文设计](context-design.md) |
 
 ## 副作用与结果
 
-写文件、发起任务、执行命令等动作使用宿主记录的标识、状态和去重信息。结果未知时先核对现场，不自动再做一次。批准命令只批准展示的那一次命令及工作目录版本，不扩大为后续通用执行许可。
+| 输出或动作 | 依据 | 验收 |
+| --- | --- | --- |
+| 写文件、发任务 | 宿主记录标识、状态与去重信息，结果未知时核对现场 | `test_runtime_receipts.py`、`test_task_handoff.py` |
+| 执行命令 | 本次批准的命令和目录版本 | `test_local_work.py` |
+| 来源、阅读深度与产物 | 真实来源、保留的片段和执行回执 | `test_dialogue.py`、`test_tool_failure_paths.py` |
+| 回答后的追问 | 模型基于具体未决问题提出，宿主解析为可选项，界面只显示最新完整回答的有效选项 | `test_dialogue.py`、`web_followups.test.mjs` |
 
-回答中的引用来源、阅读深度、文件变更与产物卡片必须来自宿主回执。模型自然语言声明不能生成虚构的成功卡片；有限产物声明核对也不能替代完整语义验收。
+## 行为验收
+
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 对话工具向解释、新闻或任务交接流程提供上下文 | 首个有界 JSON 对象可以独立解析，保留摘要、日期和来源元数据。后续提示标签变化不改变数据契约。 |
+| 模型声称已写入但没有成功回执 | 仅依据实际工具结果报告写入状态。 |
+| 先问一篇论文的简单事实，再详细问一个以工作流为核心的基准 | 两次请求都可省略格式要求。短答直出，完整讲解可用一级标题和二级小节，流程图源自模型回答并由聊天页面渲染。 |
+| 根据同一组论文实验结果比较多个任务、参数量和用时 | 限定比较的模型对及任务范围，最大掉分与同一基线的逐项差值一致。参数和耗时降幅以旧值为分母，耗时降幅与同等工作量下的速度倍率分别表达。 |
+| 同一论文有多个基线、消融和两种评测协议 | 分别核对每种协议的模型组合。两个百分率直接相减用百分点，相对变化依据该对的基线。Top-1 与 Top-5 方向不同时分别表达，表格及正文不混用协议。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/time_context.py`、`lodestar/agent/conversation.py`、`lodestar/agent/dialogue.py`、`lodestar/agent/continuation.py`、`lodestar/agent/continuity.py`、`lodestar/agent/paper_recommendations.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tool_effects.py`、`lodestar/web/interruptions.py` |
-| 回归 | `tests/test_time_context.py`、`tests/test_dialogue.py`、`tests/test_dialogue_handoff.py`、`tests/test_runtime_receipts.py`、`tests/test_task_handoff.py`、`tests/test_tool_failure_paths.py` |
+| 实现 | `lodestar/time_context.py`、`lodestar/agent/conversation.py`、`lodestar/agent/dialogue.py`、`lodestar/agent/continuation.py`、`lodestar/agent/continuity.py`、`lodestar/agent/handoff.py`、`lodestar/agent/paper_recommendations.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tool_effects.py`、`lodestar/web/interruptions.py`、`lodestar/web/tools.py`、`lodestar/providers/dialogue.py`、`lodestar/config.py`、`lodestar/web/static/app.mjs`、`lodestar/web/static/followups.mjs`、`lodestar/web/static/message-view.mjs` |
+| 回归 | `tests/test_time_context.py`、`tests/test_dialogue.py`、`tests/test_dialogue_handoff.py`、`tests/test_paper_recommendations.py`、`tests/test_runtime_receipts.py`、`tests/test_task_handoff.py`、`tests/test_tool_failure_paths.py`、`tests/test_local_work.py`、`tests/web_followups.test.mjs` |
 
 继续阅读：[上下文设计](context-design.md)、[本地工作](local-work-assistant.md)。

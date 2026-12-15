@@ -59,10 +59,26 @@ export function paperEvidenceHTML(note){
     ${entry.location?`<span>${esc(entry.location)} · </span>`:''}<a class="text-link" href="${esc(safeUrl(entry.url))}" target="_blank" rel="noopener noreferrer">${entry.read_depth==='abstract'?'查看论文摘要':'打开论文原文'} ↗</a>
   </div>`).join('')}</details>`;
 }
+// Only the selected note crosses the page boundary. Treat summaries and evidence separately.
+export function methodReference(paper,note) {
+  const sources=(note.paper_evidence||[]).filter(e=>safeUrl(e.url)&&e.quote).slice(0,4);
+  const evidence=sources.map(e=>[
+    e.read_depth==='abstract'?'摘要摘录':'原文摘录', e.location, safeUrl(e.url), e.quote
+  ].filter(Boolean).join(' · '));
+  return [
+    '论文：'+paper.title, safeUrl(paper.canonical_url),
+    '学习主题：'+note.topic,
+    '学习笔记（整理内容，需与论文核对）',note.note,
+    ...evidence,
+    sources.length?'':'本条笔记没有附原文摘录，不能据此确认论文的实验结论。'
+  ].filter(Boolean).join('\n');
+}
+
 export function discussionNotesHTML(packet={notes:[],total:0},{markLatest=false}={}){
  const states={discussed:'已讨论',questioned:'待厘清',self_reported:'用户自述'};
  return `<div class="paper-discussion-list">${packet.notes.map((n,i)=>`<details id="paper-note-${Number(n.id||n.assistant_message_id)}" class="paper-discussion" name="paper-notebook"><summary><div class="paper-discussion-heading"><strong>${esc(n.topic)}</strong><div class="paper-discussion-meta">${states[n.user_state]?`<span class="discussion-state ${n.user_state==='questioned'?'is-questioned':''}">${esc(states[n.user_state])}</span>`:''}<time>${esc(timestampLabel(n.discussed_at||n.created_at))}</time>${markLatest&&i===0?'<span class="discussion-latest">最近</span>':''}</div></div></summary><div class="paper-discussion-body">
  <div class="paper-topic-tools"><div class="paper-topics">${(n.topics||[]).map(t=>`<span>${esc(t)}</span>`).join('')}</div>
+ ${Number(n.id)>0?`<button type="button" class="subtle" data-apply-topic="${Number(n.id)}">用于项目</button>`:''}
  ${n.edit_version?`<button type="button" class="subtle" data-edit-paper-note="${Number(n.id)}">编辑笔记</button>`:''}</div>
  <div class="answer discussion-note-content" data-note-content>${markdown(n.note)}</div><footer class="paper-note-source"><div class="paper-note-evidence">${paperEvidenceHTML(n)}</div><div class="paper-note-refs">${noteSources(n)}${n.user_quote?`<details><summary>我的理解与疑问</summary><p>${esc(n.user_quote)}</p></details>`:''}</div></footer></div></details>`).join('')}</div>${packet.next_before?`<button type="button" class="subtle" data-discussion-before="${Number(packet.next_before)}">更早的笔记</button>`:''}`;
 }

@@ -65,3 +65,34 @@ class UserPaperURLTests(unittest.TestCase):
         result,tool=self.read('读 '+url,url,policy={'external_retrieval':'blocked'})
         tool.assert_not_called()
         self.assertFalse(result['dialogue_events'][0]['executed'])
+
+    def test_study_command_reads_before_first_model_call_and_respects_policy(self):
+        self.ws.config.enrich_venues = False
+        url = 'https://arxiv.org/abs/1706.03762v7'
+        context = {'message':'精读 '+url, 'papers':[]}
+        with patch('lodestar.tools.registry.call_tool', return_value={
+                'text':'Body evidence', 'read_depth':'full', 'coverage':'raw_body_excerpt'}) as tool:
+            result = self.run_dialogue(context=context)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[1], 'read_paper')
+            self.assertTrue(tool.call_args.args[2]['full_text'])
+            self.assertEqual(result['papers'][0]['url'], url)
+            self.assertEqual(result['papers'][0]['coverage'],'raw_body_excerpt')
+            self.assertIn('Body evidence', str(self.llm.dialogue_step.call_args_list[0]))
+            self.assertTrue(result['dialogue_events'][0]['host_initiated'])
+            tool.reset_mock()
+            self.run_dialogue(context=context, execution_policy={'external_retrieval':'blocked'})
+            self.run_dialogue(context={**context, 'message':'先不要精读 '+url})
+            self.run_dialogue(context={**context, 'message':'仅讨论', 'reference_text':context['message']})
+            tool.assert_not_called()
+
+    def test_selected_paper_does_not_fall_back_to_web_or_other_papers(self):
+        self.ws.config.enrich_venues = False
+        self.llm.dialogue_step.side_effect = [calls(
+            {'action':'search_web','query':'alternate'},
+            {'action':'read_paper','url':'https://arxiv.org/abs/1901.00001'}),answer()]
+        with patch('lodestar.tools.registry.call_tool',return_value={'error':'unavailable'}) as tool:
+            self.run_dialogue(context={'message':'精读 https://arxiv.org/abs/1706.03762', 'papers':[]})
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[1],'read_paper')
+            self.assertNotIn('search_web', [d['name'] for d in self.llm.dialogue_step.call_args_list[0].args[2]])

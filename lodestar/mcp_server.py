@@ -12,13 +12,14 @@ import os
 import sys
 from typing import Any
 
+from lodestar import __version__
 from lodestar.config import Config, load_config
 from lodestar.context import Workspace
 from lodestar.memory import repo
 from lodestar.tools import TOOLS, call_tool  # noqa: F401 - imports register built-ins
 
 
-SERVER_INFO = {"name": "lodestar", "version": "0.4.7"}
+SERVER_INFO = {"name": "lodestar", "version": __version__}
 PROTOCOL_VERSION = "2024-11-05"
 
 

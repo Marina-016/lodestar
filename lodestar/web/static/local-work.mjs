@@ -10,10 +10,44 @@ export function artifactCard(a){
   const url='/api/local-artifact?id='+encodeURIComponent(a.id);
   return `<div class="local-row local-artifact"><span class="local-format">${esc((a.kind||a.format||'file').toUpperCase())}</span><div><strong>${esc(a.name)}</strong>${a.path&&a.path!==a.name?`<small>${esc(a.path)}</small>`:''}</div>${artifactOpenLink(a)}${button('在此预览',idAttr('local-artifact',a.id))}<a class="local-download" href="${url}" download>下载</a></div>`;
 }
+export function diffHTML(text) {
+  return text.split('\n').map((line,i)=>{
+    const kind=i<2?'file':line.startsWith('@@')?'range':line.startsWith('+')?'add':line.startsWith('-')?'del':'same';
+    return `<span class="diff-${kind}">${esc(line)}</span>`;
+  }).join('\n');
+}
+
+export function reviewHTML(review) {
+  if(!review)return '';
+  const {path,root,reason,quote,diff,syntax,check,command,id}=review;
+  return `<section class="code-review" aria-label="审阅代码差异">
+    <header><strong>审阅改动</strong><code>${esc(path)}</code><button type="button" class="subtle" data-review-expand>放大差异</button></header>
+    <small>${esc(root)}</small>
+    <p>${esc(reason)}</p>
+    ${quote?`<blockquote>参考文本 · ${esc(quote)}</blockquote>`:'<small>未附逐字引用，请核对方法的适用条件。</small>'}
+    <pre class="diff-view" tabindex="0" aria-label="文件差异">${diffHTML(diff)}</pre>
+    <p><b>验证标准</b>　${esc(check)}</p>
+    ${syntax?`<small>${esc(syntax)} · 尚未实测</small>`:''}
+    ${command?`<p>修改前后各请求一次命令许可。基线未通过时保留原文件。</p><pre>${esc(command)}</pre>`:'<p>本次未提供对照命令，应用后仍需验证。</p>'}
+    <footer>${button('拒绝',idAttr('review-reject',id))}${button(command?'同意改动，先测基线':'应用改动',idAttr('review-approve',id),true)}</footer>
+  </section>`;
+}
+
 export function initializeLocalWork({api,getContext,notify}){
   const trigger=document.querySelector('#local-work');
   const approval=document.createElement('section');approval.id='local-command-requests';approval.hidden=true;approval.setAttribute('aria-label','待确认命令');
   document.querySelector('#composer').before(approval);
+  const expanded=document.createElement('dialog');
+  expanded.className='local-dialog expanded-review';
+  expanded.setAttribute('aria-label','代码差异');
+  document.body.append(expanded);
+  approval.addEventListener('click',event=>{
+    if(!event.target.closest('[data-review-expand]')||!data?.review)return;
+    const review=data.review;
+    expanded.innerHTML=`<header><strong>${esc(review.path)}</strong><form method="dialog"><button class="subtle" autofocus>返回审阅</button></form></header>
+      <pre class="diff-view" tabindex="0">${diffHTML(review.diff)}</pre>`;
+    expanded.showModal();
+  });
   const dialog=document.createElement('dialog');dialog.className='local-dialog';dialog.id='local-dialog';
   dialog.innerHTML=`<header><div><h2>文件与工作目录</h2></div>${button('关闭','data-local-close aria-label="关闭本地工作"')}</header><nav aria-label="本地工作视图">${[['artifacts','生成文件'],['files','工作目录'],['changes','文件改动'],['commands','命令记录']].map(([key,label])=>button(label,`data-local-tab="${key}"`)).join('')}</nav><p class="local-error" role="alert" hidden></p><div class="local-panel"></div>`;
   document.body.append(dialog);
@@ -27,10 +61,14 @@ export function initializeLocalWork({api,getContext,notify}){
   function commandsHTML(rows){return rows.length?rows.map(c=>`<article class="local-command"><div class="local-row"><strong>${esc(c.purpose)}</strong><small>${esc(name(c.status))}${c.exit_code!==null&&c.exit_code!==undefined?' · 退出码 '+esc(c.exit_code):''}</small></div><pre>${esc(c.command)}</pre><small>目录：${esc(c.root||'')}${c.cwd?' / '+esc(c.cwd):''} · 最长 ${esc(c.timeout||60)} 秒</small><div class="local-command-actions">${c.status==='pending'?button('批准并运行',idAttr('local-approve',c.id),true)+button('拒绝',idAttr('local-reject',c.id)):''}${['running','approved'].includes(c.status)?button('停止命令',idAttr('local-cancel-command',c.id)):''}${button('查看输出',idAttr('local-command',c.id))}</div></article>`).join(''):'<p class="local-empty">命令需要你逐次确认后才会运行。</p>';}
   function renderApproval(){
     const rows=(data?.commands||[]).filter(c=>['pending','approved','running'].includes(c.status));
-    const markup=rows.length?`<details open><summary>${rows.some(c=>c.status==='pending')?'lolo 想运行一条命令':'命令执行中'}</summary><p class="local-command-notice">批准后会在你的电脑上执行，可访问目录外的文件和网络。请核对下面的完整命令。</p>${commandsHTML(rows)}</details>`:'';
+    if(data?.review && approval.dataset.review===data.review.id)return;
+    if(expanded.open)expanded.close();
+    approval.dataset.review=data?.review?.id||'';
+    const markup=data?.review?reviewHTML(data.review):rows.length?`<details open><summary>${rows.some(c=>c.status==='pending')?'lolo 想运行一条命令':'命令执行中'}</summary><p class="local-command-notice">批准后会在你的电脑上执行，可访问目录外的文件和网络。请核对下面的完整命令。</p>${commandsHTML(rows)}</details>`:'';
     // Leave focused controls intact during polling.
-    if(approval.dataset.markup!==markup){approval.innerHTML=markup;approval.dataset.markup=markup;}
-    approval.hidden=!rows.length;
+    if(approval.dataset.markup!==markup){approval.innerHTML=markup;approval.dataset.markup=markup;approval.scrollTop=0;}
+    approval.hidden=!markup;
+    approval.classList.toggle('has-review',!!data?.review);
   }
   function heading(){
     const work=data?.workspace;
@@ -57,16 +95,21 @@ export function initializeLocalWork({api,getContext,notify}){
       list.innerHTML=result.entries.map(f=>`<button type="button" class="local-file" ${idAttr(f.kind==='directory'?'local-folder':'local-file',f.path)}><span aria-hidden="true">${f.kind==='directory'?'▱':'▤'}</span><span>${esc(f.path.split('/').at(-1))}</span>${f.size!==null?`<small>${Math.ceil(f.size/1024)} KB</small>`:''}</button>`).join('')+(result.truncated?'<p class="local-caption">列表已截断，请进入子目录查看。</p>':'')||'<p class="local-empty">目录为空，或只有已排除的文件。</p>';
     }catch(e){fail(e);}
   }
+  let refreshId=0;
   async function refresh({force=false}={}){
-    if(loading&&!force)return;loading=true;const mine=currentItem,epoch=disposed;
+    if(loading&&!force)return;loading=true;const mine=currentItem,epoch=disposed,ticket=++refreshId;
     try{
       const next=await api('/api/local-work?item='+encodeURIComponent(mine));
-      if(mine!==currentItem||epoch!==disposed)return;
-      const changed=JSON.stringify(next)!==JSON.stringify(data);data=next;
-      trigger.title=data.workspace?data.workspace.root:'工作目录与产物';trigger.classList.toggle('is-connected',!!data.workspace);
+      if(mine!==currentItem||epoch!==disposed||ticket!==refreshId)return;
+      const changed=dialog.open && JSON.stringify(next)!==JSON.stringify(data);data=next;
+      const mode=data.workspace?.mode==='write'?'可修改':'只读';
+      trigger.title=data.workspace?mode+' · '+data.workspace.root:'工作目录与产物';
+      trigger.querySelector('span').textContent=data.workspace?'文件 · '+mode:'文件';
+      trigger.setAttribute('aria-label',data.workspace?'工作目录与产物 · '+mode:'工作目录与产物');
+      trigger.classList.toggle('is-connected',!!data.workspace);
       renderApproval();
       if(dialog.open&&changed&&!selection&&tab!=='files')render();
-    }catch(e){if(dialog.open)fail(e);}finally{loading=false;}
+    }catch(e){if(ticket===refreshId&&dialog.open)fail(e);}finally{if(ticket===refreshId)loading=false;}
   }
   async function open(view='artifacts'){
     tab=view;selection=null;clear();if(!dialog.open)dialog.showModal();nav();
@@ -82,7 +125,7 @@ export function initializeLocalWork({api,getContext,notify}){
   }
   function update(){
     const context=getContext();
-    if(currentItem!==context.itemId){disposed++;currentItem=context.itemId;data=null;folder='';selection=null;approval.hidden=true;approval.innerHTML='';approval.dataset.markup='';if(dialog.open)dialog.close();refresh({force:true});}
+    if(currentItem!==context.itemId){disposed++;currentItem=context.itemId;data=null;folder='';selection=null;approval.hidden=true;approval.innerHTML='';approval.dataset.markup='';approval.dataset.review='';if(dialog.open)dialog.close();if(expanded.open)expanded.close();refresh({force:true});}
     if(context.active||dialog.open)schedule();
   }
   function connect(){
@@ -97,7 +140,7 @@ export function initializeLocalWork({api,getContext,notify}){
   }
   async function change(id){
     const c=await api('/api/local-change?'+query('id='+encodeURIComponent(id)));selection={type:'change',...c};
-    panel.innerHTML=`<div class="local-row"><h3>${esc(c.path)}</h3>${button('返回','data-local-back')}</div><p class="local-caption">${esc(name(c.status))}${c.error?' · '+esc(c.error):''}</p><pre class="local-diff">${esc(c.diff||'该操作没有文本差异。')}</pre>${c.status==='applied'?button('撤销这次改动',idAttr('local-undo',id)):''}`;
+    panel.innerHTML=`<div class="local-row"><h3>${esc(c.path)}</h3>${button('返回','data-local-back')}</div><p class="local-caption">${esc(name(c.status))}${c.error?' · '+esc(c.error):''}</p><pre class="local-diff diff-view">${diffHTML(c.diff||'该操作没有文本差异。')}</pre>${c.status==='applied'?button('撤销这次改动',idAttr('local-undo',id)):''}`;
   }
   async function artifact(id){
     selection={type:'artifact',id};const a=data.artifacts.find(a=>a.id===id)||await api('/api/local-artifact-info?'+query('id='+encodeURIComponent(id)));if(!a||a.status!=='ready')throw new Error('产物不存在或已撤销');
@@ -113,6 +156,18 @@ export function initializeLocalWork({api,getContext,notify}){
   async function mutation(path,body){const result=await api(path,{item:currentItem,...body});await refresh({force:true});return result;}
   document.addEventListener('click',async event=>{
     const el=event.target.closest('button,a');if(!el)return;
+    if(el.dataset.reviewApprove||el.dataset.reviewReject){
+      const id=el.dataset.reviewApprove||el.dataset.reviewReject;
+      if(item()!==currentItem||data?.review?.id!==id)return;
+      const controls=approval.querySelectorAll('button');
+      controls.forEach(b=>b.disabled=true);
+      try{
+        await mutation('/api/local-review',{id,approve:!!el.dataset.reviewApprove});
+        notify(el.dataset.reviewApprove?'已确认，正在核对文件版本':'已拒绝，文件未改动');
+      }catch(e){notify(e.message);await refresh({force:true});}
+      finally{controls.forEach(b=>b.disabled=false);}
+      return;
+    }
     if(!el.matches('[data-local-change],[data-local-artifact],[data-local-command],[data-local-approve],[data-local-reject],[data-local-cancel-command],[data-local-close],[data-local-tab],[data-local-connect],[data-local-folder],[data-local-file],[data-local-refresh],[data-local-back],[data-local-disconnect],[data-local-edit],[data-local-save],[data-local-undo]'))return;
     event.preventDefault();clear();
     try{
@@ -150,5 +205,5 @@ export function initializeLocalWork({api,getContext,notify}){
   });
   dialog.addEventListener('close',()=>{selection=null;trigger.focus();});
   trigger.addEventListener('click',()=>open().catch(fail));
-  update();return {update,open};
+  update();return {update,open,refresh};
 }

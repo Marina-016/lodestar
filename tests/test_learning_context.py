@@ -132,7 +132,7 @@ class WebLearningContextTests(unittest.TestCase):
             context = {'message':'Show learning','papers':[], 'learning':learning.profile(ws.conn,memory.USER)}
             gather(ws,llm,context,max_calls=1,extra_tools=self.tools())
         final = llm.dialogue_step.call_args.args[1][0]['content']
-        packet = json.loads(final.split('\n',1)[1].split('\n\nUser request:\n',1)[0])
+        packet = json.JSONDecoder().raw_decode(final.split('\n',1)[1])[0]
         self.assertLessEqual(len(encoded(packet['learning'])),12000)
         result = packet['operations'][0]['result']
         self.assertLessEqual(len(encoded(result['learning'])),12000)

@@ -11,11 +11,13 @@ from lodestar.memory.db import open_db
 @dataclass
 class Workspace:
     config: Config
+    initialize: bool = True
     conn = None
 
     def __post_init__(self):
-        self.config.ensure_dirs()
-        self.conn = open_db(self.config.db_path)
+        if self.initialize:
+            self.config.ensure_dirs()
+        self.conn = open_db(self.config.db_path, initialize=self.initialize)
 
     def new_task_id(self) -> str:
         return uuid.uuid4().hex[:12]

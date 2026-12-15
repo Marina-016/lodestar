@@ -91,9 +91,9 @@ class ConversationAgent:
 
     def turn(self, conversation_id, message, **kwargs):
         from lodestar.llm import LLMError
-        self._session(conversation_id, kwargs.get('user_id', 'default'))
+        session = self._session(conversation_id, kwargs.get('user_id', 'default'))
         try:
-            return self._turn(conversation_id, message, **kwargs)
+            return self._turn(session, message, **kwargs)
         except LLMError as error:
             from lodestar.llm import error_details
             diagnostic = error_details(error)
@@ -130,11 +130,11 @@ class ConversationAgent:
                     'dialogue_events': context.get('dialogue_events', []),
                     'candidates': context.get('candidates', [])}
 
-    def _turn(self, conversation_id, message, *, user_id='default', intent='auto',
+    def _turn(self, session, message, *, user_id='default', intent='auto',
              technology=None, method='', feedback='discussed', days=7, on_text=None, on_progress=None, memory_notes=None, check_cancel=None,
              assistant_tools=None, history_after=0, track_exposure=True, execution_policy=None, reference_text='',
              reuse_user_message_id=None, user_agenda=None):
-        session = self._session(conversation_id, user_id)
+        conversation_id = session['conversation_id']
         if not message.strip():
             raise ValueError('message is required')
         if not isinstance(reference_text, str) or len(message) + len(reference_text) > 24000:
@@ -165,10 +165,25 @@ class ConversationAgent:
             if row is None or row['content'] != message:
                 raise ValueError('reusable user message not found')
             user_message = dict(row)
-        from lodestar.agent.paper_recommendations import paper_link_request, paper_focus, user_papers
-        focus = paper_focus(self.ws.conn, conversation_id, user_message['id'], history_after, message)
+        from lodestar.agent.paper_recommendations import (match_named_paper, mentioned_papers, named_paper_lookup,
+            paper_activity, paper_focus, paper_key, paper_link_request, user_papers)
+        selected = user_papers(message, reference_text)
+        focus = (selected[0] if len(selected) == 1 else None) if selected else (
+            paper_focus(self.ws.conn, conversation_id, user_message['id'], history_after, message) if intent == 'followup' else None)
         focus_used = False
+        lookup_title = named_paper_lookup(message) if automatic else ''
+        named_focus = bool(focus and mentioned_papers(message, [focus]))
+        previous = self.ws.conn.execute(
+            "SELECT CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.paper_focus') END "
+            "FROM messages WHERE conversation_id=? AND role='assistant' AND id BETWEEN ? AND ? "
+            "AND kind NOT IN ('error','cancelled','superseded','deleted') ORDER BY id DESC LIMIT 1",
+            (conversation_id, history_after+1, user_message['id']-1)).fetchone()
+        previous_focus = json.loads(previous[0]) if previous and isinstance(previous[0], str) and previous[0].startswith('{') else None
+        activity_target = focus if selected or named_focus else previous_focus
+        activity = paper_activity(message, activity_target, bool(selected) or named_focus)
+        request_intent = 'paper_lookup' if lookup_title else 'paper_'+activity if activity else 'dialogue'
         if intent == 'followup' and not reference_text and paper_link_request(message):
+            request_intent = 'paper_link'
             if check_cancel:
                 check_cancel()
             answer = (f"刚才讨论的是 **{focus.get('title') or '这篇论文'}**。\n\n[查看论文原文]({focus['url']})"
@@ -239,39 +254,43 @@ class ConversationAgent:
                 result = generate(self.ws, self.llm, message, sources, session['project_id'])
                 answer = result['plan']
             else:
-                transcript = self.history(conversation_id, user_id, 200)
-                # A retry must reconstruct the original turn, not include the
-                # failed/older answer it is replacing or add the user question twice.
-                history = [m for m in transcript
-                           if history_after < m['id'] < user_message['id']][-24:]
+                # Bound the SQL read to the original turn, including retries of old turns.
+                history = [dict(row) for row in reversed(self.ws.conn.execute("""
+                    SELECT id, role, kind, content, created_at, metadata FROM messages
+                    WHERE conversation_id=? AND id>? AND id<?
+                      AND coalesce(kind,'') NOT IN ('superseded','deleted')
+                    ORDER BY id DESC LIMIT 24""",
+                    (conversation_id, history_after, user_message['id'])).fetchall())]
                 candidates = []
                 for previous in reversed(history):
-                    metadata = json.loads(previous.get('metadata') or '{}')
                     # A failed/cancelled reply may retain sources for audit, but
                     # has not formed a usable answer. Never silently inject its
                     # stale or off-topic retrieval candidates into the next turn.
-                    if (previous['role'] == 'assistant' and previous.get('kind') not in ('error', 'cancelled')
-                            and 'candidates' in metadata):
-                        candidates = metadata['candidates']
-                        break
+                    if previous['role'] == 'assistant' and previous['kind'] not in ('error', 'cancelled'):
+                        metadata = json.loads(previous['metadata'] or '{}')
+                        if isinstance(metadata, dict) and 'candidates' in metadata:
+                            candidates = metadata['candidates']
+                            break
                 from lodestar.agent.paper_recommendations import discovery_request, introduced_papers
                 from lodestar.agent.paper_recommendations import mentioned_papers
                 from lodestar.agent.handoff import retrieval_requested
-                introduced = introduced_papers(self.ws.conn, conversation_id, user_message['id'], history_after)
-                discover_new = discovery_request(message, reference_text, [*introduced, *sources, *candidates])
+                discover_new = discovery_request(message, reference_text, [*sources, *candidates])
+                introduced = introduced_papers(self.ws.conn, conversation_id, user_message['id'], history_after) if discover_new else []
+                discover_new = discover_new and discovery_request(message, reference_text, introduced)
                 named = mentioned_papers(message, [*sources, *candidates, *([focus] if focus else [])])
+                if discover_new and request_intent == 'dialogue':
+                    request_intent = 'paper_recommendation'
                 fresh_lookup = retrieval_requested(message, history, reference_text) and not named and not re.search(r'这篇|那篇|上一篇|上篇', message)
-                if discover_new or fresh_lookup:
+                if discover_new or fresh_lookup or lookup_title:
                     # Keep interests/history but avoid presenting old full papers
                     # as the ready-made evidence for a new recommendation.
                     sources, candidates = [], []
                     focus = None
-                elif focus and (named or re.search(r'这篇|那篇|上一篇|再讲|讲解|没听懂|流程图|继续', message)):
+                elif focus and (named or activity == 'study'):
                     focus_used = True
-                    from lodestar.agent.paper_recommendations import paper_key
-                    selected = paper_key(focus['url'])
-                    sources = [s for s in sources if paper_key(s['url']) == selected]
-                    candidates = [s for s in candidates if paper_key(s['url']) == selected]
+                    key = paper_key(focus['url'])
+                    sources = [s for s in sources if paper_key(s['url']) == key]
+                    candidates = [s for s in candidates if paper_key(s['url']) == key]
                     if not sources and not candidates:
                         candidates = [focus]
                 previous_request = next((m['content'] for m in reversed(history) if m['role'] == 'user'), '')
@@ -289,6 +308,7 @@ class ConversationAgent:
                     if retry_packet:
                         candidates = merge_sources(retry_packet.get('candidates', []) + retry_packet.get('sources', []))[-32:]
                 context = {'user_agenda':user_agenda or {},'retry_evidence':retry_packet,'conversation_continuity':ongoing,'message': message, 'reference_text': reference_text, 'candidates': candidates,
+                    'named_paper_lookup': lookup_title,
                     'paper_focus': focus if focus_used else None,
                     'omit_inherited_bodies': not (focus_used or technical_followup),
                     'paper_recommendation': {'discover_new': discover_new, 'excluded': introduced} if discover_new else {},
@@ -328,10 +348,8 @@ class ConversationAgent:
                           'grounding': grounding, 'dialogue_events': events, 'candidates': context['candidates'],
                           'source_details': source_details(context['candidates'] + context['papers']),
                           'suggested_prompts': context.get('suggested_prompts', [])}
-        from lodestar.agent.paper_recommendations import mentioned_papers
         if result.get('route_reason') != 'resolved paper link':
             mentioned = mentioned_papers(answer, result.get('source_details', []))
-            selected = user_papers(message, reference_text)
             explicit = selected[0] if len(selected) == 1 else None
             fallback = explicit if selected else focus if focus_used else None
             result['paper_focus'] = (mentioned[0] if len(mentioned) == 1 or
@@ -339,17 +357,26 @@ class ConversationAgent:
             result['referenced_papers'] = mentioned or ([fallback] if fallback else [])
         else:
             result['referenced_papers'] = [focus] if focus else []
+        if lookup_title:
+            found = match_named_paper(lookup_title, result.get('source_details', []))
+            result['paper_delivery'] = {'status':'found' if found else 'not_found','title':lookup_title}
+            if found:
+                result['paper_focus'] = found
+                result['referenced_papers'] = [found]
+                if found['url'] not in answer:
+                    answer += '\n\n[查看核实的论文原文](' + found['url'] + ')'
+        result['request_intent'] = request_intent if automatic else intent
+        # Freeze the user's paper before the answer can introduce another one.
+        result['paper_activity'] = {'kind':activity,'target':activity_target if activity and not lookup_title else None}
         model_configuration = snapshot(self.ws.config)
         result['model_configuration'] = model_configuration
+        metadata = {'intent': intent, 'model_configuration': model_configuration,
+                    'request_intent':result['request_intent'], 'paper_activity':result['paper_activity'],
+                    **({'paper_delivery':result['paper_delivery']} if 'paper_delivery' in result else {}),
+                    **{key: result.get(key) for key in ('time_context', 'grounding', 'dialogue_events', 'paper_focus')},
+                    **{key: result.get(key, []) for key in ('candidates', 'source_details', 'suggested_prompts', 'referenced_papers')}}
         assistant_message = repo.add_message(self.ws.conn, conversation_id, 'assistant', answer,
-                         task_id=result.get('task_id') or session['task_id'], metadata={'intent': intent, 'time_context':result.get('time_context'), 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration})
-        # Persist a small pointer separately from retrieved evidence bodies.
-        with self.ws.conn:
-            row = self.ws.conn.execute('SELECT metadata FROM messages WHERE id=?', (assistant_message['id'],)).fetchone()
-            metadata = {**json.loads(row['metadata']), 'paper_focus': result.get('paper_focus'),
-                        'referenced_papers': result.get('referenced_papers', [])}
-            self.ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?',
-                                 (json.dumps(metadata, ensure_ascii=False), assistant_message['id']))
+                         task_id=result.get('task_id') or session['task_id'], metadata=metadata)
         if intent == 'followup' and track_exposure and result.get('route_reason') != 'resolved paper link':
             from lodestar.agent.exposure import record_exposure
             from lodestar.llm import LLMError
@@ -363,11 +390,8 @@ class ConversationAgent:
                 result['learning_exposure_status'] = 'cancelled' if getattr(error, 'code', None) == 'cancelled' else 'error'
                 result['learning_exposure_error'] = type(error).__name__
                 result['warning'] = '讲解已保留，方法接触记录更新未完成；未提升掌握程度。'
-            metadata = {'intent': intent, 'time_context':result.get('time_context'), 'grounding': result.get('grounding'), 'dialogue_events': result.get('dialogue_events'), 'candidates': result.get('candidates', []), 'source_details': result.get('source_details', []), 'suggested_prompts': result.get('suggested_prompts', []), 'model_configuration': model_configuration, **{k: v for k, v in result.items()
-                if k.startswith('learning_exposure')}}
+            metadata.update({key: value for key, value in result.items() if key.startswith('learning_exposure')})
             with self.ws.conn:
-                metadata['paper_focus'] = result.get('paper_focus')
-                metadata['referenced_papers'] = result.get('referenced_papers', [])
                 self.ws.conn.execute('UPDATE messages SET metadata=? WHERE id=?',
                     (json.dumps(metadata, ensure_ascii=False), assistant_message['id']))
         return {'status': 'ok', **result, 'conversation_id': conversation_id, 'answer': answer, 'intent': intent,

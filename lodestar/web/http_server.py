@@ -35,8 +35,11 @@ def make_server(app, port=8123):
             body = data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode() if mime.startswith('application/json') else data
             self.send_response(status)
             self.send_header('Content-Type',mime)
-            self.send_header('Content-Length',str(len(body)))
-            self.send_header('Cache-Control','no-store')
+            if status != 304:
+                self.send_header('Content-Length',str(len(body)))
+            # Only allowlisted static assets have validators. Never cache pages, tokens or API data.
+            static = headers and 'ETag' in headers
+            self.send_header('Cache-Control','private, no-cache' if static else 'no-store')
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Referrer-Policy','same-origin')
             policy = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; frame-ancestors 'self'"
@@ -44,8 +47,12 @@ def make_server(app, port=8123):
                       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.send_header('Content-Security-Policy', csp or policy)
             for key,value in (headers or {}).items():self.send_header(key,value)
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                # The page went away. A second error response cannot reach it.
+                self.close_connection = True
 
         def dispatch(self, write=False):
             app = self.server.app

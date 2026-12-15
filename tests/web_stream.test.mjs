@@ -24,7 +24,7 @@ test('network batches render progressively without splitting emoji and stop clea
   assert.equal(frames.size, 0);
 });
 
-test('reading above the stream pauses paint while new text accumulates and catches up on return',()=>{
+test('returning from reading above plays the buffered tail gradually',()=>{
   const frames=new Map(),rendered=[];let id=0;
   const display=streamDisplay(text=>rendered.push(text),{
     schedule:cb=>{frames.set(++id,cb);return id;},cancel:id=>frames.delete(id),
@@ -35,9 +35,30 @@ test('reading above the stream pauses paint while new text accumulates and catch
   display.update('最初的正文🙂更多内容');display.update('最初的正文🙂更多内容\n完整的尾部');
   assert.equal(frames.size,0);assert.equal(rendered.length,0);
   display.resume();
-  assert.deepEqual(rendered,['最初的正文🙂更多内容\n完整的尾部']);
+  const [frame]=frames.values();frames.clear();frame(30);
+  assert.deepEqual(rendered,['最']);
   display.stop();display.pause();display.resume();
   assert.equal(rendered.length,1);
+});
+
+test('a finished reply plays the last network batch without a full-text jump',async()=>{
+  const frames=new Map(),rendered=[];let next=0;
+  const display=streamDisplay(text=>rendered.push(Array.from(text).length),{
+    schedule:cb=>{frames.set(++next,cb);return next;},cancel:id=>frames.delete(id),
+  });
+  const text='最后一个批次🙂'.repeat(50);
+  display.update(text);
+  let drained=false;
+  const done=display.drain().then(()=>{drained=true;});
+  for(let now=0;frames.size;now+=33) {
+    const batch=[...frames.values()];frames.clear();
+    batch.forEach(cb=>cb(now));
+  }
+  assert.equal(drained,false);
+  await done;
+  assert.equal(rendered.at(-1),Array.from(text).length);
+  assert.ok(rendered.length>25);
+  assert.ok(rendered.every((length,index)=>length-(rendered[index-1]||0)<=12));
 });
 test('returning before the first token preserves the waiting card',()=>{
   const rendered=[];
@@ -45,4 +66,25 @@ test('returning before the first token preserves the waiting card',()=>{
   display.pause();display.resume();
   assert.deepEqual(rendered,[]);
   display.stop();
+});
+
+test('a long completed response catches up within 36 frames without losing characters',async()=>{
+  let frame,count=0,shown='';
+  const stream=streamDisplay(t=>{shown=t;count++},{schedule:cb=>{frame=cb;return 1;},cancel:()=>{}});
+  const text='效率🙂'.repeat(5000);
+  stream.update(text.slice(0,100));frame(0);
+  stream.update(text);
+  const done=stream.drain();
+  for(let i=1;i<=36;i++)frame(40*i);
+  await done;
+  assert.equal(shown,text);
+  assert.ok(count<=37);
+});
+
+test('stream correction replaces painted text even after appending a new batch',()=>{
+  let frame,shown;
+  const stream=streamDisplay(t=>shown=t,{schedule:cb=>{frame=cb;return 1;},cancel:()=>{}});
+  stream.update('abc');frame(0);frame(40);
+  stream.update('改');stream.update('改好');frame(80);
+  assert.equal(shown,'改好');
 });

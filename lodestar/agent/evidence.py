@@ -200,7 +200,7 @@ def answer_context(context):
             **{k: result[k] for k in ('error', 'query_results', 'effective_query', 'time_window',
                 'failure_kind', 'error_type', 'tool_status', 'attempts', 'automatic_retry_exhausted', 'recovery', 'skipped_queries', 'read_depth', 'coverage',
                 'query_matched', 'truncated', 'full_text_ok', 'note', 'repeat_of', 'previous_source_count') if k in result},
-            **({'result': result} if event['action'] in {'get_paper_impact', 'search_history', 'project_context', 'read_memory', 'manage_memory', 'record_learning', 'list_tasks', 'read_task', 'create_task','update_conversation','manage_schedule','workspace_info','read_artifact','create_artifact','review_artifact','read_file','write_file','edit_file','remove_file','run_local_command','command_status'} else {})})
+            **({'result': result} if event['action'] in {'compare_measurements', 'compare_rate_groups', 'get_paper_impact', 'search_history', 'project_context', 'read_memory', 'manage_memory', 'record_learning', 'list_tasks', 'read_task', 'create_task','update_conversation','manage_schedule','workspace_info','read_artifact','create_artifact','review_artifact','read_file','optimize_code','write_file','edit_file','remove_file','run_local_command','command_status'} else {})})
     from lodestar.memory.learning import model_context
     learning_packet = model_context(context.get('learning', []))
     packet = {'current_time': context['current_time'], 'sources': sources,

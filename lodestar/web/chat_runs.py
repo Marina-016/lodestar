@@ -35,6 +35,11 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
             llm = None if signal.is_set() else app.llm_factory(cfg)
             if isinstance(llm, LLMClient):
                 llm.cancel_signal = signal
+                if cfg.llm_thinking or cfg.llm_thinking_mode == 'default':
+                    def deliver_thinking(chunk):
+                        if not signal.is_set() and timing['first_text_ms'] is None:
+                            app.append_thinking(run_id, chunk)
+                    llm.on_reasoning = deliver_thinking
             from lodestar.memory.assistant import mark_accessed, prompt_rows, reconstruct_context, select_rows
             from lodestar.web.tools import assistant_tools
             with ws.conn:
@@ -45,8 +50,9 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
             notes = prompt_rows(note_rows, note_evidence)
             def deliver(text):
                 check_cancel()
-                if text and timing['first_text_ms'] is None:
+                if text.strip() and timing['first_text_ms'] is None:
                     timing['first_text_ms'] = round((time.monotonic()-clock_start)*1000)
+                    app.clear_thinking(run_id)
                 app.event(ws,run_id,'text',text)
 
             def progress(action):
@@ -68,7 +74,7 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                 history_after=item['context_after'], track_exposure=False,
                 execution_policy=policy,
                 reuse_user_message_id=retry_user_message_id,
-                assistant_tools=assistant_tools(app, item, run_id, message, check_cancel, user_authored=not background, execution_policy=policy, on_progress=progress),
+                assistant_tools=assistant_tools(app, item, run_id, message, check_cancel, reference_text=reference_text, user_authored=not background, execution_policy=policy, on_progress=progress),
                 on_text=deliver, on_progress=progress)
             timing['response_ms'] = round((time.monotonic()-clock_start)*1000)
             result['timing'] = timing
@@ -95,6 +101,10 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                 if last:
                     from lodestar.web import paper_notes
                     discussion = paper_notes.prepare(ws, item, result, last['id'])
+                if 'paper_activity' in result:
+                    from lodestar.agent.paper_recommendations import paper_key
+                    allowed = {paper_key(p['url']) for p in discussion['papers']} if discussion else set()
+                    exposure_sources = [s for s in exposure_sources if paper_key(s['url']) in allowed]
             if exposure_sources:
                 result['learning_exposure_status'] = 'pending'
             if discussion:
@@ -121,6 +131,7 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                     status = 'cancelled'
                 ws.conn.execute("UPDATE web_runs SET status=?, result=? WHERE id=? AND status IN ('running','cancelling')",
                     (status,json.dumps(result,ensure_ascii=False),run_id))
+                app.clear_thinking(run_id)
             # The reply is now complete and the next user turn is allowed.
             # Keep ownership of this worker/client until the optional audit
             # finishes, without keeping the conversation in 'running'.
@@ -150,6 +161,7 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
             finally:
                 with app.lock:
                     app.cancel_signals.pop(run_id, None)
+                    app.clear_thinking(run_id)
                 if llm is not None:
                     llm.close()
 

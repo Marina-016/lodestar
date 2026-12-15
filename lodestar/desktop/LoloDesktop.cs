@@ -73,7 +73,10 @@ public sealed class LoloWindow : Window {
             else return;
             ClampPosition(); prefs.left = Left; prefs.top = Top; Save(); e.Handled = true;
         };
-        tray.Icon = System.Drawing.SystemIcons.Application;
+        string iconPath = Path.Combine(assets, "lodestar.ico");
+        Icon = BitmapFrame.Create(new Uri(Path.GetFullPath(iconPath)));
+        var trayImage = new System.Drawing.Icon(iconPath, Forms.SystemInformation.SmallIconSize);
+        tray.Icon = trayImage;
         tray.Text = "lolo · 双击找回桌面小人";
         Forms.ContextMenuStrip trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("显示小 lolo", null, delegate { Restore(); });
@@ -84,7 +87,7 @@ public sealed class LoloWindow : Window {
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += delegate { Restore(); };
         tray.Visible = true;
-        Closed += delegate { timer.Stop(); tray.Visible = false; tray.Dispose(); if (settingsWindow != null) settingsWindow.Close(); };
+        Closed += delegate { timer.Stop(); tray.Visible = false; tray.Dispose(); trayImage.Dispose(); if (settingsWindow != null) settingsWindow.Close(); };
         Loaded += delegate {
             if (prefs.left != -10000) { Left = prefs.left; Top = prefs.top; }
             Apply(); if (prefs.left == -10000) ResetPosition();
@@ -178,6 +181,7 @@ public sealed class LoloWindow : Window {
         if (settingsWindow != null) { settingsWindow.Activate(); return; }
         Window dialog = new Window { Title = "小 lolo 的桌面设置", Width = 360, Height = 415, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterScreen, Background = Brushes.White, Topmost = true };
+        dialog.Icon = Icon;
         settingsWindow = dialog;
         StackPanel panel = new StackPanel { Margin = new Thickness(23) };
         dialog.Content = panel;

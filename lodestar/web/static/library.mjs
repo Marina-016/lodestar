@@ -1,14 +1,16 @@
+import { initializeArxiv } from './arxiv-picker.mjs';
 import { escape as esc, safeUrl } from './markdown.mjs';
 import { scopes, noteRow, noteDetail, paperList, paperDetail, projectRow, projectDetail, stamp } from './library-views.mjs';
 import {mountDiagrams} from './diagrams.mjs';
 import {selectPaperTab,paperViewState,restorePaperView,paperTabKey,paperCitation} from './paper-detail.mjs';
 import {editInlineNote,readPaperDraft} from './paper-note-editor.mjs';
-import { initializeNavigation, showFormError, clearFormError, revealDetail, hideDetail } from './navigation.mjs';
-import {readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML, paperEvidenceHTML, clipHTML} from './paper-study.mjs';
+import { initializeNavigation, initializeMobileNavigation, showFormError, clearFormError, revealDetail, hideDetail } from './navigation.mjs';
+import { $, apiClient, pagination } from './ui.mjs';
+import {methodReference,readingStates, masteryStates, eventNames, evidenceLevels, stateOptions, observationHTML, discussionNotesHTML, paperEvidenceHTML, clipHTML} from './paper-study.mjs';
 if(location.pathname==='/memory' && ['papers','learning'].includes(new URLSearchParams(location.search).get('tab')))history.replaceState(null,'','/papers'+location.search);
 initializeNavigation();
-const $ = s => document.querySelector(s);
-const token = $('meta[name="lodestar-token"]').content;
+initializeMobileNavigation();
+const api = apiClient('请求未完成');
 const isProjects = location.pathname === '/projects';
 const isPaperPage = location.pathname === '/papers';
 if(isPaperPage)$('.library-scroll').classList.add('paper-library');
@@ -19,15 +21,14 @@ let mode = isPaperPage && !['learning'].includes(params.get('tab')) ? 'papers' :
 let contextItem = params.get('item');
 try { contextItem ||= localStorage.getItem('lodestar-item'); } catch {}
 contextItem ||= 'main';
-
-async function api(path, body) {
-  const response = await fetch(path,{method:body ? 'POST' : 'GET',
-    headers:body ? {'Content-Type':'application/json','X-Lodestar-Token':token} : {},
-    body:body ? JSON.stringify(body) : undefined});
-  const value = await response.json();
-  if (!response.ok) { const error = new Error(value.error || '请求未完成'); error.data = value; throw error; }
-  return value;
+if(isPaperPage) {
+  $('[data-arxiv]').hidden=false;
+  $('#add-entry').className='subtle';
+  initializeArxiv({api, current:()=>contextItem, choose:url=>{
+    location.href='/?'+new URLSearchParams({item:contextItem, study:url.split('/').pop()});
+  }});
 }
+
 function notice(text) { $('#page-notice').textContent = text; $('#page-notice').hidden = !text; }
 function toast(text) {
   $('#toast').textContent = text; $('#toast').hidden = false;
@@ -41,18 +42,21 @@ function renderRows() {
   $('#entry-list').innerHTML = showPapers ? paperList(records,selected) : records.length ? records.map(r=> isProjects ? projectRow(r,selected) : mode==='learning' ?
     `<button class="library-row ${selected===r.technology+'|'+r.method ? 'selected' : ''}" data-learning-index="${records.indexOf(r)}"><strong>${esc(r.technology)}</strong><span class="row-text">${esc(r.method || '未指定具体方法')}</span><span class="paper-tags"><i>${esc(r.technology)}</i>${r.method?`<i>${esc(r.method)}</i>`:''}</span><span class="row-meta">${Number(r.event_count)} 条学习记录 · ${Number(r.paper_count||0)} 篇来源论文 · ${esc(evidenceLevels[r.mastery] || '尚无掌握验证')}</span></button>` : noteRow(r,selected)).join('') :
     isProjects ? empty('让研究有一个项目落点','从 GitHub 导入真实工作区，或先记录一个项目的目标与约束。') :
-    mode==='papers' ? empty('还没有匹配的论文','列表显示有学习记录的论文。可以更换筛选条件，或开始学习一篇论文。') :
+    mode==='papers' ? ($('#library-search').value || $('#status-filter').value || $('#project-filter').value || $('#mastery-filter').value || questionedOnly
+      ? empty('没有匹配的学习记录','试试其他关键词，或清除筛选条件。')
+      : '<div class="study-empty"><svg aria-hidden="true"><use href="#i-book"/></svg><strong>从一篇论文开始</strong><p>在 arXiv 找到感兴趣的论文，带到对话里精读。<br>有了学习记录，就能在这里继续追问、回顾笔记。</p><button type="button" class="subtle" data-start-study>去 arXiv 找论文 →</button></div>') :
     mode==='learning' ? empty('还没有匹配的学习证据','从对话中记录你讨论、尝试过的方法。助手读过论文不等于你已掌握。') :
     empty('没有匹配的记忆','添加希望长期沿用的偏好、项目事实或任务备注，也可以更换筛选条件。');
   for(const row of document.querySelectorAll('.library-row')) row.setAttribute('aria-pressed',String(row.classList.contains('selected')));
-  $('#pagination').innerHTML = !isProjects && mode!=='learning' && total>40 ? `<button class="subtle" data-page="${page-1}"${page===1 ? ' disabled' : ''}>← 上一页</button><span>${page} / ${Math.ceil(total/40)}</span><button class="subtle" data-page="${page+1}"${page*40>=total ? ' disabled' : ''}>下一页 →</button>` : '';
+  $('#pagination').innerHTML = isProjects || mode === 'learning' ? '' :
+    pagination(page, total, 40, {previous: '← 上一页', next: '下一页 →'});
 }
 function tabs(counts={}) {
   if (isProjects) return;
   const research=isPaperPage || ['papers','learning'].includes(mode);
   const tabs=$('#library-tabs');
   tabs.setAttribute('aria-label',research?'论文与知识':'记忆分类');
-  tabs.innerHTML = (research ? [['papers','论文'],['learning','知识与方法']] : [['','全部'],['personal','个人'],['project','项目'],['task','任务']]).map(([key,label])=>`<button data-mode="${key}" aria-pressed="${mode===key}">${label}${counts[key] ? ' · '+counts[key] : ''}</button>`).join('');
+  tabs.innerHTML = (research ? [['papers','学习记录'],['learning','知识与方法']] : [['','全部'],['personal','个人'],['project','项目'],['task','任务']]).map(([key,label])=>`<button data-mode="${key}" aria-pressed="${mode===key}">${label}${counts[key] ? ' · '+counts[key] : ''}</button>`).join('');
 }
 async function refreshLibrary() {
   library = await api('/api/library');
@@ -63,7 +67,7 @@ async function refreshLibrary() {
   $('#task-count').textContent = library.items.filter(t=>t.id!=='main').length;
   $('#task-list').innerHTML = tasks.map(t=>`<a class="nav-item" href="/?item=${encodeURIComponent(t.id)}"><svg><use href="#i-task" /></svg><span class="task-name">${esc(t.name)}</span></a>`).join('');
   $('#tasks-empty').hidden = !!tasks.length;
-  $('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
+  $('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'已归档任务可在「查看全部」中找回':'暂无研究任务';
   const project = $('#project-filter').value || params.get('project') || '';
   $('#project-filter').innerHTML = '<option value="">所有项目</option>'+options(library.projects,Number(project));
   if(mode==='papers') updatePaperFilters();
@@ -102,7 +106,7 @@ async function load() {
     renderRows();
   } catch(error) { if(version===epoch) { $('#list-summary').textContent='读取失败'; notice(error.message); } }
 }
-function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);for(const key of ['paper','topic','note','clip'])url.searchParams.delete(key);history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
+function clearDetail() { hideDetail(); selected=null; detail=null; memoryHistory=null; const url=new URL(location.href);for(const key of ['paper','topic','note','clip'])url.searchParams.delete(key);if(isProjects)url.searchParams.delete('project');history.replaceState(null,'',url); $('#entry-detail').innerHTML='<div class="library-placeholder">选择一项，查看内容与来历。</div>'; }
 async function openProject(id) {
   selected=Number(id); renderRows();
   const expected=selected;
@@ -110,6 +114,9 @@ async function openProject(id) {
     const value=await api('/api/project?id='+selected);
     if(selected!==expected) return;
     detail=value;
+    const url=new URL(location.href);
+    url.searchParams.set('project',selected);
+    history.replaceState(history.state,'',url);
     $('#entry-detail').innerHTML=projectDetail(detail,taskName()); revealDetail();
   } catch(error) { if(selected===expected) notice(error.message); }
 }
@@ -370,6 +377,22 @@ $('#paper-editor-form').onsubmit=e=>save($('#paper-editor-form'),e,async()=>{
 $('#entry-detail').onclick=async event=>{
   const button=event.target.closest('button'); if(!button || pending) return;
   if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
+  if(button.dataset.applyTopic){
+    const paper=detail.paper, topic=button.dataset.applyTopic;
+    if(button.closest('.paper-discussion').querySelector('[contenteditable="true"]'))return toast('请先保存正在编辑的笔记');
+    button.disabled=true;
+    try{
+      const note=await api('/api/paper-discussions?'+new URLSearchParams({paper:paper.id,topic}));
+      if(!button.isConnected||selected!==paper.id)return;
+      const reference=methodReference(paper,note);
+      if(reference.length>24000)return toast('这条笔记较长，请选择需要的段落加入参考文本');
+      const key=crypto.randomUUID();
+      sessionStorage.setItem('lodestar-method',JSON.stringify({key,item:contextItem,reference,created:Date.now()}));
+      location.assign('/?'+new URLSearchParams({item:contextItem,method:key}));
+    }catch(e){notice(e.message);}
+    finally{button.disabled=false;}
+    return;
+  }
   if(button.dataset.editPaperNote)return openPaperNote(button);
   if(button.dataset.retryClip){
     button.disabled=true;
@@ -465,22 +488,13 @@ function refreshResults() {
 $('#library-search').oninput=()=>{ clearTimeout(searchTimer); searchTimer=setTimeout(refreshResults,250); };
 for(const selector of ['#status-filter','#project-filter','#mastery-filter','#paper-sort']) $(selector).onchange=refreshResults;
 $('#entry-scope').onchange=owners;
+$('#entry-list').addEventListener('click',event=>{
+  if(event.target.closest('[data-start-study]')) $('[data-arxiv]').click();
+});
 $('#add-entry').onclick=()=> isProjects ? editProject() : mode==='papers' ? editPaper() : editNote();
 $('#import-project').onclick=()=>{ $('#import-form').reset(); $('#import-dialog').showModal(); $('#repository-url').focus(); };
 for(const button of document.querySelectorAll('[data-close]')) button.onclick=()=>{if(!pending) $('#'+button.dataset.close).close();};
 for(const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('cancel',e=>{ if(pending) e.preventDefault(); });
-function closeNav(restoreFocus=false) { $('#sidebar').classList.remove('open'); $('#nav-backdrop').hidden=true; $('#menu').setAttribute('aria-expanded','false'); $('#main').inert=false; if(restoreFocus) $('#menu').focus(); }
-$('#menu').onclick=()=>{ const open=!$('#sidebar').classList.contains('open'); if(!open) return closeNav(true); $('#sidebar').classList.add('open'); $('#nav-backdrop').hidden=false; $('#menu').setAttribute('aria-expanded','true'); $('#main').inert=true; $('#sidebar a').focus(); };
-$('#nav-backdrop').onclick=()=>closeNav(true);
-document.addEventListener('keydown',e=>{
-  if(e.key==='Escape' && !document.querySelector('dialog[open]')) closeNav(true);
-  if(e.key==='Tab' && $('#sidebar').classList.contains('open')) {
-    const links=[...$('#sidebar').querySelectorAll('a[href],button:not([disabled])')].filter(e=>e.getClientRects().length),first=links[0],last=links.at(-1);
-    if(e.shiftKey && document.activeElement===first) { e.preventDefault(); last.focus(); }
-    else if(!e.shiftKey && document.activeElement===last) { e.preventDefault(); first.focus(); }
-  }
-});
-window.addEventListener('resize',()=>{ if(innerWidth>760) closeNav(); });
 $('#mastery-filter').innerHTML='<option value="">所有掌握程度</option>'+stateOptions(masteryStates,'');
 const paperQuick=$('#paper-quick-filters'), filterPanel=$('#paper-filter-panel'), filterToggle=$('#paper-filter-toggle');
 function showPaperFilters(open) {
@@ -553,11 +567,11 @@ $('#entry-detail').addEventListener('submit',async e=>{
 function configureMode() {
   if(isProjects) return;
   const papers=mode==='papers', learning=mode==='learning';
-  $('#library-search').placeholder=papers ? '搜索论文标题、作者或关键词…' : learning ? '搜索技术或方法…' : '搜索记忆内容…';
+  $('#library-search').placeholder=papers ? '在学习记录中搜索标题、作者或关键词…' : learning ? '搜索技术或方法…' : '搜索记忆内容…';
   $('#page-name').textContent=$('#page-title').textContent=papers || learning ? '论文' : '记忆';
   document.title='Lodestar · '+$('#page-title').textContent;
-  $('#page-description').textContent=papers ? '' : learning ? '按知识点查看讨论、实践与掌握依据。' : '对话中沿用的偏好与事实。';
-  $('#add-entry').textContent=papers ? '添加论文' : '添加记忆';
+  $('#page-description').textContent=papers ? '在 arXiv 找论文，继续阅读，回顾笔记与学习进度。' : learning ? '按知识点查看讨论、实践与掌握依据。' : '对话中沿用的偏好与事实。';
+  $('#add-entry').textContent=papers ? '手动登记' : '添加记忆';
   $('#project-filter').hidden=['learning','personal','task'].includes(mode);
   $('#status-filter').hidden=learning;
   $('#add-entry').hidden=learning;
@@ -591,7 +605,7 @@ if(isProjects) {
   $('#status-filter').innerHTML='<option value="">所有状态</option><option value="active">进行中</option><option value="idea">构想中</option><option value="paused">已暂停</option><option value="archived">已归档</option>';
   $('#library-boundary').textContent='Git 工作区与项目资料不是个人记忆。导入不会运行代码或自动授予模型读取权限；仅显式批准的说明、README 与文件片段可按需外发。项目工作区不包含在 Web 数据库备份中，请单独备份本地未推送提交。';
 } else configureMode();
-try { await refreshLibrary(); tabs(); await load(); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper')),undefined,Number(params.get('topic'))||null,{personal:params.get('note')==='mine',clipId:Number(params.get('clip'))||null}); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
+try { await refreshLibrary(); tabs(); await load(); if(isProjects&&params.get('project'))await openProject(params.get('project')); if(params.get('paper') && mode==='papers') await openPaper(Number(params.get('paper')),undefined,Number(params.get('topic'))||null,{personal:params.get('note')==='mine',clipId:Number(params.get('clip'))||null}); if(params.get('new') && mode==='papers')editPaper(); } catch(error) { notice('本地服务未连接：'+error.message); }
 
 let filePacket=null,fileProject=null;
 async function openFiles() {

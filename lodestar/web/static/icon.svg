@@ -1,5 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#F2ECFD"/>
-  <path d="M8.5 6.5h15m-15 19h15M10 6.5c0 4.9 1.7 6.3 4.8 8.35a1.4 1.4 0 0 1 0 2.3C11.7 19.2 10 20.6 10 25.5M22 6.5c0 4.9-1.7 6.3-4.8 8.35a1.4 1.4 0 0 0 0 2.3C20.3 19.2 22 20.6 22 25.5"
-        fill="none" stroke="#7044C1" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Lolo 无限沙漏">
+  <defs>
+    <linearGradient id="tile" x1=".22" y1="0" x2=".78" y2="1">
+      <stop stop-color="#fcfaff"/>
+      <stop offset=".52" stop-color="#f2edff"/>
+      <stop offset="1" stop-color="#e7defd"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#e6defa"/>
+      <stop offset="1" stop-color="#d4c5f7"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2=".2" y2="1">
+      <stop stop-color="#956dff"/>
+      <stop offset=".34" stop-color="#8458ef"/>
+      <stop offset=".55" stop-color="#7450dc"/>
+      <stop offset=".77" stop-color="#875df4"/>
+      <stop offset="1" stop-color="#7047df"/>
+    </linearGradient>
+    <radialGradient id="top" gradientUnits="userSpaceOnUse" cx="561" cy="221" r="354" gradientTransform="matrix(1 0 0 .55 0 99)">
+      <stop stop-color="#bd9aff"/>
+      <stop offset="1" stop-color="#ae8aff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="base" gradientUnits="userSpaceOnUse" cx="505" cy="969" r="356" gradientTransform="matrix(1 0 0 .6 0 388)">
+      <stop stop-color="#9467ff"/>
+      <stop offset="1" stop-color="#9467ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="under" gradientUnits="userSpaceOnUse" cx="628" cy="638" r="186">
+      <stop stop-color="#5c39c4"/>
+      <stop offset="1" stop-color="#6741cf" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="over" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="matrix(422 -254 99 164 657 614)">
+      <stop stop-color="#c3a4ff"/>
+      <stop offset=".45" stop-color="#ac85ff"/>
+      <stop offset=".65" stop-color="#9f73ff" stop-opacity=".94"/>
+      <stop offset="1" stop-color="#9568ff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="glass">
+      <path clip-rule="evenodd" d="M440 240H819C916 240 961 277 961 340C961 446 833 562 706 645C843 734 966 816 966 933C966 997 924 1026 833 1026H420C331 1026 289 997 289 933C289 823 404 714 539 632C407 537 292 435 292 342C292 278 345 240 440 240Z
+        M627 583C497 511 394 430 394 357C394 309 438 309 627 309C810 309 859 307 859 357C859 430 746 521 627 583Z
+        M624 692C524 744 393 829 393 904C393 956 434 953 624 953C811 953 850 955 850 908C850 838 744 769 624 692Z"/>
+    </clipPath>
+  </defs>
+  <path fill="url(#tile)" stroke="url(#rim)" stroke-width="1.6"
+        d="M64 2C91 2 104 2 115 13S126 37 126 64 126 104 115 115 91 126 64 126 24 126 13 115 2 91 2 64 2 24 13 13 37 2 64 2Z"/>
+  <g transform="translate(64 64) scale(.106) translate(-627 -633)" clip-path="url(#glass)">
+    <path fill="url(#ink)" d="M280 230H976V1036H280Z"/>
+    <path fill="url(#top)" d="M280 230H976V470H280Z"/>
+    <path fill="url(#base)" d="M280 740H976V1036H280Z"/>
+    <path fill="url(#under)" d="M400 430H860V838H400Z"/>
+    <path fill="url(#over)" d="M258 853Q384 723 539 632Q578 608 627 583L886 338L971 349L965 521Q845 554 706 645Q669 669 624 692L388 963L255 968Z"/>
+  </g>
 </svg>

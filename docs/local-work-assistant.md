@@ -1,7 +1,5 @@
 # 本地工作
 
-核对日期：2026-11-25。本文描述当前实现；未实现的部分单独列出。
-
 ## 用户流程
 
 在对话顶部连接“工作目录”，选择读取或读取和修改；授权只作用于当前对话。lolo 可以浏览、搜索、读取和精确修改获准文本，命令则在原任务内等待逐次批准。无需连接目录也可以生成产物。
@@ -23,6 +21,18 @@ sequenceDiagram
   H-->>U: 预览 下载及执行记录
 ```
 
+## 对话内优化代码
+
+前台模型在当前对话有修改授权时可调用 `optimize_code`。先读取真实代码，给出依据、风险、验证标准和候选替换。引用字段逐字对照本轮参考文本，匹配只能证明文字来自所选材料。一次操作改一个已有 UTF-8 文件，最多 12 处互不重叠的唯一替换。Python 做编译检查，JSON 做解析检查。差异超过展示上限时拆分操作。
+
+| 状态 | 实际处理 |
+| --- | --- |
+| 等待审阅 | 差异保留在运行内存中，重新打开当前对话可继续。拒绝、停止、五分钟超时或服务重启均不自动应用。 |
+| 已确认 | 选填对照命令时先逐次批准基线，失败不写。复核目录权限和原始摘要后使用文件备份及原子替换。 |
+| 已写入 | 再次请求同一条命令的许可，失败或拒绝时保留改动及撤销入口。没有命令时仅报告未实测。 |
+| 对照 | 两次退出成功、输出完整、目标文件版本一致才配对最后一行 JSON 的同名有限数值，最多 12 项。单位、样本及噪声需要结合命令和输出核对。 |
+| 边界 | 逐文件确认与恢复，不承诺跨文件事务。普通文件工具仍按原有授权操作。只有文件工具的写入能直接撤销，命令的副作用需另外核对。 |
+
 ## 范围和上限
 
 | 能力 | 当前范围 | 限制 |
@@ -37,19 +47,28 @@ sequenceDiagram
 
 ## 写入、恢复和产物
 
-文件写入先保存预备日志，再用同目录临时文件原子替换；重启根据实际摘要恢复状态，不确定时保留待核对。命令未完成状态在重启后标记中断，不自动重放。命令造成的改动不自动伪装成文件工具记录。
+| 场景 | 行为 | 实现 |
+| --- | --- | --- |
+| 文件工具写入 | 先写预备日志，再原子替换。重启按实际摘要恢复，不确定时保留待核对 | `local_files.py` |
+| 命令中断 | 重启后标记中断。命令改动与文件工具回执分别保存 | `local_commands.py`、`recovery.py` |
+| 产物位置 | 可写工作目录用 `artifacts/`，否则用 `local-work/outputs/<对话ID>/` | `local_artifacts.py` |
+| 新版本与移除 | 同名追加编号。当前会话可以读取旧源并另存；已移除产物只保留回执 | `local_artifacts.py`、`static/actions.mjs` |
+| HTML 预览 | 隔离预览限制网络、提交表单和顶部导航。源文件检查覆盖常见交付问题 | `artifact_review.py`、`html-design.md` |
+| DOCX | 保存原生可编辑文件，页面提供提取后的文字 | `local_artifacts.py` |
+| 支持范围 | 文字、文档和表格产物见上表；笔记图片与 PNG/SVG 图组生成已退休 | `local_artifacts.py` |
 
-允许修改的目录使用 `artifacts/` 保存产物，否则使用应用数据根的 `local-work/outputs/<对话ID>/`。文件名冲突追加编号，不覆盖已有文件。当前会话可读取已保存产物源文件并另存新版本，不能跨会话读取。
+## 行为验收
 
-已移除文件的历史执行回执保留为“已移除”，不再展示失效的预览或下载按钮。当前不提供笔记图片制作与 PNG/SVG 图组输出。
-
-HTML 预览隔离运行且禁止联网、表单提交和顶部导航；源码检查只提示常见交付问题，不证明审美或内容正确。DOCX 为原生可编辑文件，站内只提取文字，复杂排版应在 Word 或可用渲染器中核对。`web/html-design.md` 是工具按需读取的运行指南，本次保留。
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 已连接目录下出现指向范围外的重解析点，或根路径变为重解析点 | 读取被拒绝，列表隐藏该入口。可创建真实目录连接时验真实连接，其余环境验同一属性检查。 |
+| 文件在预览后被其他程序改动 | 摘要核对失败，保留外部版本。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/local_files.py`、`lodestar/web/local_commands.py`、`lodestar/web/local_command_worker.py`、`lodestar/web/local_artifacts.py`、`lodestar/web/local_tools.py`、`lodestar/web/artifact_review.py`、`lodestar/web/static/local-work.mjs`、`lodestar/web/static/local-work.css` |
-| 回归 | `tests/test_local_work.py`、`tests/test_runtime_receipts.py`、`tests/local_work_ui.test.mjs` |
+| 实现 | `lodestar/web/optimization.py`、`lodestar/web/local_files.py`、`lodestar/web/local_commands.py`、`lodestar/web/local_command_worker.py`、`lodestar/web/local_artifacts.py`、`lodestar/web/local_tools.py`、`lodestar/web/artifact_review.py`、`lodestar/web/static/local-work.mjs`、`lodestar/web/static/local-work.css`、`lodestar/web/recovery.py`、`lodestar/web/static/actions.mjs`、`lodestar/web/html-design.md` |
+| 回归 | `tests/test_optimization.py`、`tests/test_local_work.py`、`tests/test_runtime_receipts.py`、`tests/local_work_ui.test.mjs` |
 
 继续阅读：[对话 Harness](dialogue-harness.md)、[项目与资料](projects-design.md)。

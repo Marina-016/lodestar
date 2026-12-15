@@ -40,7 +40,7 @@ class NewsDialogueTests(unittest.TestCase):
         research.assert_not_called()
         self.assertIn('[来源]', answer['answer'])
         self.assertNotIn('Research Brief', answer['answer'])
-        context = json.loads(self.llm.dialogue_step.call_args_list[0].args[1][0]['content'].split('\n', 1)[1].split('\n\nUser request:', 1)[0])
+        context = json.JSONDecoder().raw_decode(self.llm.dialogue_step.call_args_list[0].args[1][0]['content'].split('\n', 1)[1])[0]
         self.assertEqual(context['current_time'][:10], datetime.now().astimezone().date().isoformat())
 
     def test_empty_search_can_rewrite_before_reading(self):

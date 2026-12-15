@@ -1,0 +1,7 @@
+{
+  "future_days": 30,
+  "recent_days": 7,
+  "upcoming_limit": 12,
+  "today_minimum": 6,
+  "recent_limit": 6
+}

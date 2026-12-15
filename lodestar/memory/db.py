@@ -239,8 +239,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def open_db(db_path: Path) -> sqlite3.Connection:
+def open_db(db_path: Path, *, initialize: bool = True) -> sqlite3.Connection:
     db_path = Path(db_path)
+    if not initialize:
+        conn = sqlite3.connect(db_path.absolute().as_uri() + '?mode=rw', uri=True)
+        conn.row_factory = sqlite3.Row
+        return conn
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row

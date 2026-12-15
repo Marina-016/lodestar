@@ -343,9 +343,12 @@ class NativeProviderTests(unittest.TestCase):
             'data: ' + json.dumps({'choices': [{'delta': {'content': 'final'}, 'finish_reason': 'stop'}]}),
             'data: [DONE]'])
         delivered = []
+        thinking = []
+        client.on_reasoning = thinking.append
         with patch('lodestar.providers.dialogue.requests.post', return_value=response):
             result = client.dialogue_step('system', [], [], delivered.append)
         self.assertEqual(delivered, ['final'])
+        self.assertEqual(''.join(thinking).strip(), 'private reasoning')
         self.assertEqual(_openai_messages([result])[0]['reasoning_content'], 'private reasoning')
         self.assertTrue(client.last_dialogue_observation['thinking_observed'])
         self.assertNotIn('private', json.dumps(client.last_dialogue_observation))

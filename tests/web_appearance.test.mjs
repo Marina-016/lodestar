@@ -8,6 +8,8 @@ test('appearance defaults preserve monochrome controls and neutral user bubbles'
   assert.equal(tokens['--user-bubble-bg'],'#f5f5f7');
   assert.equal(tokens['--user-bubble-ink'],'#1d1d1f');
   assert.equal(tokens['--accent'],'#0071e3');
+  assert.equal(tokens['--table-head-bg'],'var(--surface)');
+  assert.equal(tokens['--table-head-ink'],'var(--secondary)');
 });
 test('stored preferences accept only full hex colors and normalize independently',()=>{
   assert.deepEqual(normalizeAppearance({accent:'#AABBCC',bubble:'#253950',extra:'ignored'}),{accent:'#aabbcc',bubble:'#253950'});
@@ -21,6 +23,9 @@ test('bubble and button text retain contrast for light, saturated and dark custo
     assert.ok(contrastRatio(color,tokens['--user-bubble-ink'])>=4.5,color);
     assert.ok(contrastRatio(color,tokens['--primary-fg'])>=4.5,color);
     assert.ok(contrastRatio(tokens['--accent'],'#ffffff')>=4.5,color);
+    const head = '#'+[r,g,b].map(v=>Math.round((v*20+255*235)/255).toString(16).padStart(2,'0')).join('');
+    assert.equal(tokens['--table-head-bg'],color+'14');
+    assert.ok(contrastRatio(head,tokens['--table-head-ink'])>=4.5,color);
   }
 });
 test('changing bubble color does not silently change accent and reset covers previous tokens',()=>{

@@ -1,45 +1,74 @@
 // Spread network batches across frames, with bounded catch-up and one render per
 // frame. Array.from keeps emoji/surrogate pairs intact.
 export function streamDisplay(render, {schedule = requestAnimationFrame, cancel = cancelAnimationFrame,
-  interval=()=>48} = {}) {
-  let target = [], latestText='', dirty=false, shown = 0, frame = null, last = 0, stopped = false, paused = false;
+  interval=()=>28} = {}) {
+  let target=[], latestText='', shown=0, frame=null, last=-Infinity, paused=false, stopped=false;
+  let repaint=false, settled, draining, drainStep=0, visible='';
+  function pending() { return repaint || shown < target.length; }
+  function queue() {
+    if (!stopped && !paused && frame === null && pending()) frame=schedule(tick);
+  }
+  function settle() {
+    const finish=settled;
+    settled=undefined;
+    draining=undefined;
+    finish?.();
+  }
+  function clearFrame() {
+    if (frame !== null) cancel(frame);
+    frame=null;
+  }
   function tick(now) {
     frame = null;
     if (stopped || paused) return;
     if (now - last >= interval()) {
-      shown = Math.min(target.length, shown + Math.max(2, Math.ceil((target.length - shown) / 4)));
-      render(target.slice(0, shown).join(''));
+      const waiting=target.length-shown;
+      const step=settled ? drainStep : Math.max(1,Math.ceil(waiting/65));
+      const previous=shown;
+      shown=Math.min(target.length,shown+step);
+      visible=(repaint?'':visible)+target.slice(repaint?0:previous,shown).join('');
+      repaint=false;
+      render(visible);
       last = now;
     }
-    if (shown < target.length) frame = schedule(tick);
+    if (pending()) queue();
+    else settle();
   }
   return {
     update(text) {
-      if(text===latestText) return;
+      if(stopped || text===latestText) return;
+      const append=text.startsWith(latestText) && !/[\uD800-\uDBFF]$/.test(latestText);
+      repaint ||= !append && shown>0;
+      if(append){
+        for(const point of text.slice(latestText.length))target.push(point);
+      }else target=Array.from(text);
       latestText=text;
-      if(paused) {dirty=true;return;}
-      target = Array.from(text);
-      dirty=false;
-      shown = Math.min(shown, target.length);
-      if (!stopped && !paused && frame === null && shown < target.length) frame = schedule(tick);
+      shown=Math.min(shown,target.length);
+      queue();
     },
     pause() {
       paused=true;
-      if(frame!==null) cancel(frame);
-      frame=null;
+      clearFrame();
+      settle();
     },
     resume() {
       if(stopped || !paused) return;
       paused=false;
-      if(dirty) {target=Array.from(latestText);dirty=false;}
-      // The reader returns to the current stream, not a replay of unseen text.
-      shown=target.length;
-      if(target.length) render(target.join(''));
+      queue();
+    },
+    drain() {
+      if(stopped || paused || !pending()) return Promise.resolve();
+      return draining ??= new Promise(resolve => {
+        // Bound end-of-response catch-up even when a provider batches a whole paper.
+        drainStep=Math.max(4,Math.ceil((target.length-shown)/36));
+        settled=resolve;
+        queue();
+      });
     },
     stop() {
       stopped = true;
-      if (frame !== null) cancel(frame);
-      frame = null;
+      clearFrame();
+      settle();
     },
   };
 }
@@ -47,18 +76,28 @@ export function streamDisplay(render, {schedule = requestAnimationFrame, cancel 
 // Following is user intent, not proximity to a growing reply. Never consume the
 // native wheel/touch events; release following before the browser scrolls.
 export function scrollFollower(area, {onChange=()=>{}, schedule=requestAnimationFrame,
-  cancel=cancelAnimationFrame, bottomTolerance=3}={}) {
-  let following=true, frame=null, lastTop=area.scrollTop, away=false, touchY=null;
+  cancel=cancelAnimationFrame, bottomTolerance=3, smooth=false}={}) {
+  let following=true, frame=null, lastTop=area.scrollTop, away=false, touchY=null, lastTarget=-1;
   const atBottom=()=>area.scrollHeight-area.scrollTop-area.clientHeight<=bottomTolerance;
   const notify=()=>onChange(following);
   function pause() {
     following=false;
     away ||= !atBottom();
+    if(smooth && lastTarget!==-1) {
+      area.scrollTo({top:area.scrollTop,behavior:'instant'});
+      lastTarget=-1;
+    }
     if(frame!==null) cancel(frame);
     frame=null;notify();
   }
   function writeBottom() {
-    area.scrollTop=area.scrollHeight;
+    if(smooth) {
+      const target=Math.max(0,area.scrollHeight-area.clientHeight);
+      if(target!==lastTarget && !atBottom()) {
+        area.scrollTo({top:target,behavior:'smooth'});
+        lastTarget=target;
+      }
+    } else area.scrollTop=area.scrollHeight;
     lastTop=area.scrollTop;away=false;notify();
   }
   function follow() {
@@ -67,6 +106,7 @@ export function scrollFollower(area, {onChange=()=>{}, schedule=requestAnimation
   }
   function latest() {
     following=true;
+    lastTarget=-1;
     if(frame!==null) cancel(frame);
     frame=null;writeBottom();
   }

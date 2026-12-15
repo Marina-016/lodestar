@@ -1,6 +1,8 @@
 """Local-work acceptance uses isolated files, offline native tool calls and real shells."""
 import io,json,os,subprocess,sys,tempfile,threading,time,unittest,zipfile
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock,patch
 import requests
 from lodestar.config import Config
@@ -80,15 +82,34 @@ class LocalWorkTests(LocalFixture):
     def test_junction_and_root_replacement_are_rejected(self):
         outside=self.base/'outside';outside.mkdir();(outside/'canary.py').write_text('outside')
         link=self.root/'linked'
+        reparse_point=nullcontext()
         if os.name=='nt':
             result=subprocess.run(['cmd','/c','mklink','/J',str(link),str(outside)],capture_output=True)
-            self.assertEqual(result.returncode,0,result.stderr)
-            self.addCleanup(lambda:link.rmdir() if link.exists() else None)
+            if result.returncode==0:
+                self.addCleanup(lambda:link.rmdir() if link.exists() else None)
+            else:
+                # The Windows sandbox can deny junction creation. Exercise the
+                # same reparse-point guard with a real directory and file.
+                link.mkdir()
+                (link/'canary.py').write_text('outside')
+                lstat=Path.lstat
+                def with_reparse(path):
+                    info=lstat(path)
+                    if path==link:
+                        return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+                    return info
+                reparse_point=patch.object(Path,'lstat',with_reparse)
         else:link.symlink_to(outside,target_is_directory=True)
         self.connect()
-        with self.app.workspace() as ws:
+        with reparse_point,self.app.workspace() as ws:
             with self.assertRaises(ValueError):f.read(ws,'main','linked/canary.py')
             self.assertNotIn('linked',json.dumps(f.listing(ws,'main')))
+        lstat=Path.lstat
+        def replaced_root(path):
+            info=lstat(path)
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400) if path==self.root else info
+        with patch.object(Path,'lstat',replaced_root),self.app.workspace() as ws:
+            with self.assertRaises(ValueError):f.read(ws,'main','main.py')
     def test_default_artifacts_native_word_unique_names_and_undo(self):
         with self.app.workspace() as ws,ws.conn:
             first=a.generate(ws,'main',{'format':'md','name':'notes','content':'# Notes\nFixture'})

@@ -15,6 +15,12 @@ export function companionPose(text, busy) {
   if (/阅读|读取|检索|搜索|核查|引用|资料|记忆/.test(text)) return 'reading';
   return 'thinking';
 }
+
+export function companionSize(preferred, width, rail, height) {
+  const minimum = width >= 760 ? 104 : 88;
+  const desired = preferred === 'auto' ? Math.max(minimum, Math.min(112, rail - 12)) : preferred;
+  return Math.max(0, Math.min(desired, width - 16, height));
+}
 export function initializeCompanion({notify = () => {}} = {}) {
   const root = document.querySelector('#lolo-companion');
   if (!root) return {status() {}};
@@ -42,9 +48,7 @@ export function initializeCompanion({notify = () => {}} = {}) {
     const composer = document.querySelector('#composer').getBoundingClientRect();
     const top = document.querySelector('.topbar').getBoundingClientRect().bottom + 12;
     const rail = Math.max(0, main.right - composer.right);
-    const desired = preference.size === 'auto' ? Math.max(44, Math.min(164, rail - 12)) : preference.size;
-    // Explicit sizing may use more of the page; always keep the input clear.
-    const size = Math.min(desired, Math.max(44, composer.top - top - 14));
+    const size = companionSize(preference.size, main.width, rail, composer.top - top - 14);
     return {size, left: main.left + 8, right: main.right - size - 8,
       top, bottom: Math.max(top, composer.top - size - 14)};
   }
@@ -53,25 +57,25 @@ export function initializeCompanion({notify = () => {}} = {}) {
     y = Math.max(area.top, Math.min(area.bottom, y));
     root.style.setProperty('--companion-size', `${area.size}px`);
     root.style.left = `${x}px`; root.style.top = `${y}px`;
-    menu.style.left = `${Math.max(8 - x, Math.min(area.size - 218, innerWidth - 226 - x))}px`;
+    menu.style.left = `${Math.max(8 - x, Math.min(area.size - 242, innerWidth - 250 - x))}px`;
     root.dataset.menuBelow = String(y < 210);
     return {x, y};
   }
   function layout() {
     frame = null;
     if (drag) return;
-    root.hidden = !preference.visible;
     if (toggle) toggle.checked = preference.visible;
     autoSize.checked = preference.size === 'auto';
     sizeControl.disabled = preference.size === 'auto';
-    sizeControl.value = preference.size === 'auto' ? 164 : preference.size;
+    sizeControl.value = preference.size === 'auto' ? 112 : preference.size;
     sizeLabel.textContent = preference.size === 'auto' ? '自动适应留白' : `${preference.size} px`;
     motion.checked = preference.motion;
     skin.value = preference.skin;
     root.dataset.skin = preference.skin;
     root.classList.toggle('motion-off', !preference.motion);
-    if (!preference.visible) {closeMenu(); return;}
     const area = bounds(), point = preference.position;
+    root.hidden = !preference.visible || area.size < 56;
+    if (root.hidden) {closeMenu(); return;}
     place(point ? area.left + point.x * (area.right - area.left) : area.right,
       point ? area.top + point.y * (area.bottom - area.top) : area.bottom, area);
   }
@@ -146,7 +150,7 @@ export function initializeCompanion({notify = () => {}} = {}) {
     try {
       const response = await fetch('/api/companion/desktop', {method:'POST', headers:{
         'Content-Type':'application/json','X-Lodestar-Token':document.querySelector('meta[name="lodestar-token"]').content},
-        body:JSON.stringify({action,skin:preference.skin,size:preference.size === 'auto' ? 180 : preference.size,motion:preference.motion})});
+        body:JSON.stringify({action,skin:preference.skin,size:preference.size === 'auto' ? 224 : preference.size,motion:preference.motion})});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '这次没能打开桌面小 lolo');
       visibility(action !== 'show');

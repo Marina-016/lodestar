@@ -208,6 +208,36 @@ class PaperHubTests(unittest.TestCase):
         tool=assistant_tools(self.app,item,'background','',lambda:None,user_authored=False)['manage_paper']['handler']
         with self.assertRaises(ValueError):tool({'action':'update','id':result['paper']['id'],'revision':2,'mastery':'apply'})
 
+    def test_paper_tool_saves_a_sourced_learning_note_and_preserves_edits(self):
+        with self.app.workspace() as ws,ws.conn:
+            item,source,_=self.seed(ws)
+            paper_hub.sync(ws)
+            pid=paper_hub.catalog(ws)['papers'][0]['id']
+            original=paper_hub.update(ws,{'id':pid,'revision':1,'note':'个人笔记'})['paper']['study']
+            repo.add_message(ws.conn,item['conversation_id'],'user','整理这个知识点，放进学习记录。')
+        tool=assistant_tools(self.app,item,'paper-note','整理这个知识点，放进学习记录。',lambda:None)['manage_paper']
+        args={'action':'record_note','id':pid,'message_id':source['id'],'selection':'Test Paper','title':'学习要点','note':'整理后的内容'}
+        self.assertIn('record_note',tool['input_schema']['properties']['action']['enum'])
+        with self.assertRaisesRegex(ValueError,'逐字来自'):
+            tool['handler']({**args,'selection':'并未出现在消息里的话'})
+        saved=tool['handler'](args)
+        self.assertEqual(saved['status'],'ready')
+        self.assertEqual(saved['url'],f"/papers?paper={pid}&clip={saved['id']}")
+        with self.app.workspace() as ws,ws.conn:
+            paper_clips.edit(ws.conn,{'id':saved['id'],'revision':1,'note':'手工更新后的摘录笔记'})
+        self.assertEqual(tool['handler']({**args,'note':'重复调用'})['id'],saved['id'])
+        background=assistant_tools(self.app,item,'background','',lambda:None,user_authored=False)['manage_paper']
+        with self.assertRaises(ValueError):
+            background['handler'](args)
+        with self.app.workspace() as ws,ws.conn:
+            current=paper_hub.detail(ws,pid)
+            self.assertEqual(current['paper']['study'],original)
+            self.assertEqual(len(current['clips']),1)
+            self.assertEqual(current['clips'][0]['note'],'手工更新后的摘录笔记')
+            ws.conn.execute("UPDATE web_items SET context_after=? WHERE id='main'",(source['id'],))
+        with self.assertRaisesRegex(ValueError,'逐字来自'):
+            tool['handler'](args)
+
 class ConversationSearchTests(unittest.TestCase):
     setUp=test_web.WebTest.setUp
     tearDown=test_web.WebTest.tearDown

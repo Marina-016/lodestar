@@ -43,7 +43,7 @@ test('compact agenda keeps the next event discoverable and opens its actual day'
  const packet={today:'2026-11-20',items:[{id:'event',title:'答辩 <img>',starts_at:'2026-11-26',days_until:6}]};
  const html=widgetHTML(packet,false);
  assert.ok(html.includes('aria-expanded="false"')&&html.includes('agenda-widget-body" hidden'));
- assert.ok(html.includes('agenda-widget-summary" data-agenda-day="2026-11-26"'));
+  assert.ok(html.includes('agenda-widget-summary" href="/agenda?day=2026-11-26"'));
  assert.ok(html.includes('答辩 &lt;img&gt;')&&!html.includes('<img>'));
  assert.ok(widgetHTML(packet,true).includes('aria-expanded="true"'));
 });

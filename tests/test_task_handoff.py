@@ -105,7 +105,7 @@ class TaskHandoffTests(unittest.TestCase):
                     'read_depth':'full','content':'PARENT_BODY_ALREADY_READ'}] if parent_body else [])}
                 with self.app.workspace() as ws:
                     result=gather(ws,llm,context,max_calls=1,extra_tools=self.tools)
-                packet=json.loads(llm.dialogue_step.call_args.args[1][0]['content'].split('\n',1)[1].split('\n\nUser request:\n',1)[0])
+                packet=json.JSONDecoder().raw_decode(llm.dialogue_step.call_args.args[1][0]['content'].split('\n',1)[1])[0]
                 source=packet['sources'][0]
                 self.assertEqual(source['read_depth'],'full' if parent_body else 'metadata')
                 self.assertEqual(source['body_observation'],'bounded_excerpt_read' if parent_body else 'not_read')

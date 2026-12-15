@@ -1,13 +1,13 @@
 # 开发约定
 
-核对日期：2026-11-23。本文描述当前实现；未实现的部分单独列出。
-
 ## 修改顺序
 
-1. 找到对应专题，核对实现入口和当前调用方；先区分主对话、CLI 研究、实验夹具和数据迁移。
+1. 从已保存的 [产品规格](agent-prd.md)或专题正文定位变更，核对实现入口和调用方。涉及行为变化时，以用户编辑的规则为实施依据。
 2. 沿已有职责修改，保留权限、事务、取消、费用边界及真实回执；不将业务堆回 HTTP 或前端入口。
 3. 按行为和风险验证，更新对应中文文档及索引关系。
-4. 审阅差异后登记核对基线，再运行文档检查与必要回归。
+4. 审阅差异和回归结果后，按篇登记已核对的版本。其他待对齐文档继续保留原基线。
+
+实现以现有专题的规则和行为验收为依据，文件结构和算法可以调整。改完代码与回归后更新专题的实现映射，并执行 `python scripts/pack_design_implementation.py` 刷新重建基底。第三方资源和图片随文档资源包维护。
 
 ```mermaid
 flowchart LR
@@ -30,17 +30,28 @@ flowchart LR
 ```powershell
 python -m unittest discover -s tests -q
 node --test tests/web_*.test.mjs tests/local_work_ui.test.mjs
+python scripts/check_engineering_docs.py --pending
 python scripts/check_engineering_docs.py
 python scripts/preflight_public_release.py
 ```
 
-主应用不依赖 Node 服务；Node 只用于离线测试及 Mermaid / KaTeX 静态资源构建。修改相关依赖后执行 `npm ci` 和 `npm run build:diagrams` / `npm run build:math`，提交需要的本地构建产物及许可说明，不手改压缩包。实际脚本名称以 `package.json` 为准。
+| 任务 | 入口 |
+| --- | --- |
+| 应用运行 | Python 服务与随包静态资源 |
+| 前端回归 | Node 测试脚本 |
+| 更新 Mermaid 或 KaTeX 产物 | `npm ci` 后执行 `npm run build:diagrams` 或 `npm run build:math`，生成的包和许可说明随改动更新 |
 
 ## 代码清理规则
 
 无使用方的入口要连同路由、配置、资源和专属测试一起退休；被新页面替代的旧分支要移除。迁移、修订、真实执行记录和离线夹具不能只因名称陈旧删除。不要把 `workspace`、用户日志、真实产物或凭据提交到 Git。
 
 文档按领域维护当前状态，不追加日期命名的交付流水账。过程记录留在 Git 或独立运行报告，当前文档中的未来能力必须明确标“未实现”。
+
+## 行为验收
+
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 查看一篇刚保存的行为变更 | 先定位实现和现有回归，验收后才更新核对记录。另一个待对齐规格持续可见。 |
 
 ## 对应实现与验证
 

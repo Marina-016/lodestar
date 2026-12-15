@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {documentHTML,documentLink,catalogHTML,documentRowHTML,discussionReference} from '../lodestar/web/static/engineering-view.mjs';
+import {alignmentRequest,documentHTML,documentLink,catalogHTML,documentRowHTML,discussionReference} from '../lodestar/web/static/engineering-view.mjs';
 import {stageEngineeringReference,takeEngineeringReference} from '../lodestar/web/static/engineering-handoff.mjs';
 
 const storage=()=>{const data=new Map();return {getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};};
@@ -15,6 +15,15 @@ test('documentation renders untrusted Markdown safely and resolves repository do
 test('catalog escapes titles and paths while preserving selected document identity',()=>{
   const html=catalogHTML([{path:'a.md',title:'<script>x</script>',category:'系统总览'}],['系统总览'],'a.md');
   assert.ok(html.includes('aria-pressed="true"')&&html.includes('&lt;script&gt;')&&!html.includes('<script>'));
+});
+test('pending specifications are visible in the directory and the handoff names the saved file',()=>{
+  const doc={path:'agent-prd.md',title:'产品规格',content:'尚未提交到对话的规格内容',spec_pending:true};
+  assert.ok(documentRowHTML(doc,doc.path).includes('>待对齐</small>'));
+  assert.ok(!documentRowHTML({...doc,spec_pending:false},doc.path).includes('待对齐'));
+  const request=alignmentRequest(doc);
+  assert.match(request,/对齐 LOLO 规格 docs\/agent-prd\.md/);
+  assert.match(request,/最新已保存版本/);
+  assert.ok(!request.includes(doc.content));
 });
 test('core designs have a stable explicit order without being repeated in topic groups',()=>{
   const documents=[{path:'context.md',title:'上下文原始长标题',nav_title:'上下文设计',nav_section:'core',nav_order:40,category:'记忆'},

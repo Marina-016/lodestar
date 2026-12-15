@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="lodestar-token" content="__TOKEN__">
+  <title>Lodestar · 日程</title>
+  <link rel="icon" type="image/svg+xml" href="__BRAND_ICON__">
+  <script src="/appearance.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/library.css">
+  <link rel="stylesheet" href="/agenda.css">
+</head>
+<body>
+  <div class="app">
+    __NAVIGATION__
+    <main id="main" class="library-main agenda-main">
+      <header class="topbar">
+        __SIDEBAR_REOPEN__
+        <button type="button" class="icon-button mobile-menu" id="menu" aria-label="打开导航" aria-expanded="false" aria-controls="sidebar">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="breadcrumb">日程</div>
+        __PAGE_REFRESH__
+      </header>
+      <div class="library-scroll">
+        <div class="agenda-page">
+          <div class="library-heading">
+            <h1>日程</h1>
+            <div class="library-actions"><button type="button" class="primary" id="agenda-add">添加日程</button></div>
+          </div>
+          <div class="agenda-alert" id="agenda-alert" role="alert" hidden></div>
+          <div class="agenda-layout" id="agenda-layout" data-view="month">
+            <section class="agenda-calendar" aria-labelledby="agenda-period">
+              <div class="agenda-day-heading">
+                <div class="agenda-period-controls">
+                  <button type="button" class="subtle" id="agenda-prev" aria-label="上个月">‹</button>
+                  <h2 id="agenda-period"></h2>
+                  <button type="button" class="subtle" id="agenda-next" aria-label="下个月">›</button>
+                </div>
+                <div class="agenda-mode" role="group" aria-label="日历视图">
+                  <button type="button" data-agenda-view="month" aria-label="月视图" aria-pressed="true">月</button>
+                  <button type="button" data-agenda-view="week" aria-label="周视图" aria-pressed="false">周</button>
+                </div>
+              </div>
+              <div class="agenda-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+              <div class="agenda-dates-grid" id="agenda-days" role="group" aria-label="本月日期"></div>
+              <div class="agenda-calendar-footer">
+                <button type="button" class="subtle" id="agenda-today">今天</button>
+                <input type="date" id="agenda-day" min="0001-01-01" max="9999-12-31" aria-label="跳转日期">
+              </div>
+              <p class="agenda-caption" id="agenda-calendar-limit" hidden>日程较多，点日期查看当天安排。</p>
+            </section>
+            <section class="agenda-day-panel" id="agenda-day-panel" aria-labelledby="agenda-selected-date">
+              <h2 id="agenda-selected-date"></h2>
+              <div class="agenda-day-events" id="agenda-events" aria-live="polite"></div>
+              <button class="subtle agenda-more" type="button" id="agenda-more" hidden>加载更多日程</button>
+            </section>
+          </div>
+          <section class="agenda-day-panel" id="agenda-editor" aria-label="日程编辑" hidden></section>
+          <p class="agenda-caption" id="agenda-status" role="status"></p>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div id="nav-backdrop" class="nav-backdrop" hidden></div>
+  <script type="module" src="/agenda-page.mjs"></script>
+</body>
+</html>

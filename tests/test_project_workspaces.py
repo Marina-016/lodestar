@@ -1,6 +1,7 @@
 """Real local Git fixtures: no GitHub/network and no automatic repository code."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,7 +13,9 @@ from lodestar.project_sources import RepositoryError
 
 class WorkspaceGitTests(unittest.TestCase):
     def setUp(self):
-        tmp=tempfile.TemporaryDirectory(prefix='lodestar-git-')
+        # Keep native Git subprocesses on the same filesystem as the test
+        # checkout, including on Windows where TEMP can be virtualized.
+        tmp=tempfile.TemporaryDirectory(prefix='lodestar-git-',dir=Path(__file__).resolve().parents[1])
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name); self.key='b'*32
         self.path=git.workspace_path(self.root,self.key)
@@ -34,11 +37,12 @@ class WorkspaceGitTests(unittest.TestCase):
         original=git._run
         def transport(directory,*args,**kwargs):
             if args[0]=='fetch':
-                # Exercise real Git's FETCH_HEAD using only this local fixture.
-                value=subprocess.run(['git','-C',str(directory),'-c','protocol.file.allow=always',
-                    '-c','core.hooksPath='+os.devnull,'fetch','--quiet','.',sha],
-                    capture_output=True,text=True,timeout=10,check=True)
-                return value.stdout
+                self.assertEqual(self.run_git('rev-parse','fixture-remote').strip(),sha)
+                self.assertEqual(args,('fetch','--quiet','--no-tags','origin','master'))
+                # The remote fixture already populated these objects. Emulate
+                # the fetch boundary and let production verify and merge the ref.
+                (directory/'.git/FETCH_HEAD').write_text(f"{sha}\t\tbranch 'master' of fixture\n",encoding='ascii')
+                return ''
             return original(directory,*args,**kwargs)
         return patch('lodestar.project_workspaces._run',side_effect=transport)
 
@@ -102,9 +106,13 @@ class WorkspaceGitTests(unittest.TestCase):
         original=git._run
         def transport(directory,*args,**kwargs):
             if args[0]=='clone':
-                command=['git','-c','protocol.file.allow=always','-c','core.hooksPath='+os.devnull,
-                         *args[:-2],str(self.path),args[-1]]
-                return subprocess.run(command,capture_output=True,text=True,timeout=10,check=True).stdout
+                self.assertEqual(args[:-1],('clone','--quiet','--no-checkout','--single-branch',
+                                            '--depth','50','--branch','master','--',self.snapshot(self.base)['repository']))
+                destination=Path(args[-1])
+                original(None,'init','--quiet','-b','master',str(destination))
+                shutil.copytree(self.path/'.git/objects',destination/'.git/objects',dirs_exist_ok=True)
+                original(destination,'update-ref','refs/heads/master',self.base)
+                return original(destination,'remote','add','origin',args[-2])
             return original(directory,*args,**kwargs)
         with patch('lodestar.project_workspaces._run',side_effect=transport),patch('lodestar.project_workspaces.credential',return_value=None):
             key=git.clone(self.root,self.snapshot(self.base))

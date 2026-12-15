@@ -65,6 +65,8 @@ class WebApp:
         self.lock = threading.RLock()
         self.catalog_cache = None
         self.cancel_signals = {}
+        self.code_reviews = {}
+        self.thinking = {}
         self.workers = {}
         self.project_operations = {}
         self.project_workers = set()
@@ -75,7 +77,9 @@ class WebApp:
         self.retrieval_probe=ArxivProbe()
         from lodestar.web.term_help import TermHelp
         self.term_help=TermHelp(self)
-        with self.workspace() as ws, ws.conn:
+        from lodestar.web.engineering_alignment import EngineeringAlignment
+        self.engineering_alignment=EngineeringAlignment(self)
+        with self.workspace(initialize=True) as ws, ws.conn:
             ws.conn.executescript(SCHEMA)
             ws.conn.executescript(model_health.SCHEMA)
             from lodestar.web import agenda, tool_effects
@@ -109,8 +113,9 @@ class WebApp:
             ws.conn.commit()
 
     @contextmanager
-    def workspace(self, config=None):
-        ws = Workspace(config or self.config)
+    def workspace(self, config=None, *, initialize=False):
+        config = config or self.config
+        ws = Workspace(config, initialize=initialize or config.db_path != self.config.db_path)
         try:
             yield ws
         finally:
@@ -172,7 +177,8 @@ class WebApp:
         preview = {key: metadata[key] for key in ('reference_text', 'model_configuration', 'action_receipts',
                                                    'run_id', 'status', 'model_error', 'partial_answer', 'suggested_prompts',
                                                    'paper_focus', 'referenced_papers', 'error_message', 'timing',
-                                                   'paper_notes_status', 'paper_reading_updates', 'paper_notes')
+                                                   'paper_notes_status', 'paper_reading_updates', 'paper_notes',
+                                                   'request_intent', 'paper_delivery')
                    if key in metadata}
         candidates = [cls._source_preview(source) for source in metadata.get('candidates', [])]
         details = [cls._source_preview(source) for source in metadata.get('source_details', [])]
@@ -656,12 +662,13 @@ class WebApp:
         return run_id
 
     def retry(self, item_id, message_id, key):
-        """Regenerate only the current answer, reusing its original user turn.
+        return self._resume_answer(item_id, message_id, key)
 
-        This transcript is linear rather than branch-based. Retrying an earlier
-        reply after later messages would append an answer out of context, so the
-        endpoint deliberately accepts only the latest assistant message.
-        """
+    def continue_answer(self, item_id, message_id, key):
+        return self._resume_answer(item_id, message_id, key, continuing=True)
+
+    def _resume_answer(self, item_id, message_id, key, *, continuing=False):
+        """Reserve a run for the current answer in the same lock as eligibility checks."""
         if type(message_id) is not int or message_id < 1:
             raise ValueError('消息标识无效')
         with self.lock, self.workspace() as ws:
@@ -669,11 +676,18 @@ class WebApp:
             existing = ws.conn.execute('SELECT id FROM web_runs WHERE item_id=? AND request_key=?', (item_id,key)).fetchone()
             if existing:
                 return existing['id']
-            target = ws.conn.execute('''SELECT * FROM messages WHERE id=? AND conversation_id=? AND role='assistant' ''',
-                                     (message_id, item['conversation_id'])).fetchone()
-            latest = ws.conn.execute('''SELECT id FROM messages WHERE conversation_id=? AND coalesce(kind,'')<>'superseded'
-                                        ORDER BY id DESC LIMIT 1''', (item['conversation_id'],)).fetchone()
-            if target is None or latest is None or latest['id'] != message_id:
+            target = ws.conn.execute("""SELECT * FROM messages WHERE id=? AND role='assistant' AND id=(
+                SELECT id FROM messages WHERE conversation_id=? AND coalesce(kind,'')<>'superseded'
+                ORDER BY id DESC LIMIT 1)""", (message_id, item['conversation_id'])).fetchone()
+            if continuing:
+                from lodestar.agent.continuation import can_continue
+                if target is None or not can_continue(dict(target)):
+                    raise Conflict('只能继续最后一条已有正文、尚未完成的回答')
+                if message_id <= item['context_after']:
+                    raise Conflict('这条回答的上下文已失效，已有内容保留，请重新提问')
+                return self._submit_locked(item_id, '继续完成上一条回答', key, reference_text='',
+                    background=False, policy={}, continue_message_id=message_id)
+            if target is None:
                 raise Conflict('只能重新生成当前最后一条回答')
             user = ws.conn.execute('''SELECT * FROM messages WHERE conversation_id=? AND role='user' AND id<?
                                       ORDER BY id DESC LIMIT 1''',
@@ -693,27 +707,6 @@ class WebApp:
             retry_policy=json.loads(previous_run['policy']) if previous_run else {}
             return self._submit_locked(item_id, message, key, reference_text=reference_text,
                                        background=False, policy=retry_policy, retry_user_message_id=user['id'])
-
-    def continue_answer(self, item_id, message_id, key):
-        from lodestar.agent.continuation import can_continue
-        if type(message_id) is not int or message_id < 1:
-            raise ValueError('消息标识无效')
-        with self.lock, self.workspace() as ws:
-            item = self.item(ws, item_id)
-            existing = ws.conn.execute('SELECT id FROM web_runs WHERE item_id=? AND request_key=?', (item_id,key)).fetchone()
-            if existing:
-                return existing['id']
-            target = ws.conn.execute('SELECT * FROM messages WHERE conversation_id=? AND id=? AND role=\'assistant\'',
-                                     (item['conversation_id'],message_id)).fetchone()
-            latest = ws.conn.execute("SELECT id FROM messages WHERE conversation_id=? AND coalesce(kind,'')<>'superseded' ORDER BY id DESC LIMIT 1",
-                                     (item['conversation_id'],)).fetchone()
-            if not target or not latest or latest['id'] != message_id or not can_continue(dict(target)):
-                raise Conflict('只能继续最后一条已有正文、尚未完成的回答')
-            if message_id <= item['context_after']:
-                raise Conflict('这条回答的上下文已失效，已有内容保留，请重新提问')
-            # Reserve the run under the same lock as eligibility validation.
-            return self._submit_locked(item_id, '继续完成上一条回答', key, reference_text='',
-                background=False, policy={}, continue_message_id=message_id)
 
     def delete_message(self, item_id, message_id):
         """Tombstone IDs for source integrity; remove prose and replayable run data."""
@@ -844,13 +837,33 @@ class WebApp:
         return chat_runs._record_reply_exposure(self, ws, llm, item, run_id, message_id,
                                                 goal, answer, sources, signal, **kwargs)
 
-    def events(self, run_id, after):
+    def append_thinking(self, run_id, chunk):
+        # Keep provider text in the running application only, outside SQLite
+        # and the model's persisted conversation history.
+        if not isinstance(chunk, str) or not chunk:
+            return
+        with self.lock:
+            text, revision = self.thinking.get(run_id, ('', 0))
+            self.thinking[run_id] = ((text + chunk)[-12000:].lstrip(), revision + 1)
+            if len(self.thinking) > 12:
+                self.thinking.pop(next(iter(self.thinking)))
+
+    def clear_thinking(self, run_id):
+        with self.lock:
+            self.thinking.pop(run_id, None)
+
+    def events(self, run_id, after, thinking_revision=0):
         with self.workspace() as ws:
             row = ws.conn.execute('SELECT r.* FROM web_runs r JOIN web_items i ON i.id=r.item_id WHERE r.id=? AND i.owner=?', (run_id,'local')).fetchone()
             if row is None:
                 raise LookupError('找不到这次运行')
             events = [{'id':r['id'],'kind':r['kind'],'data':json.loads(r['data'])} for r in ws.conn.execute('SELECT * FROM web_events WHERE run_id=? AND id>? ORDER BY id LIMIT 500', (run_id,after))]
-            return {'run':dict(row),'events':events}
+            response = {'run':dict(row),'events':events}
+        with self.lock:
+            text, revision = self.thinking.get(run_id, ('', 0))
+        if row['status']=='running' and text and revision != thinking_revision:
+            response['thinking'] = {'text':text,'revision':revision}
+        return response
 
 
 def serve(port=8123, open_browser=True, config=None, data_dir=None, background_service=False):

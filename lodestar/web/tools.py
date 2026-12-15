@@ -54,7 +54,7 @@ def _task_transcript(ws, item, run, rows):
                 'Source entries are metadata observed by this task, not delivery of their original bodies to the reader.'}
 
 
-def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=True, execution_policy=None, on_progress=None):
+def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=True, execution_policy=None, on_progress=None, reference_text=""):
     def definition(description, properties, handler, required=()):
         return {'description': description, 'input_schema': {'type': 'object',
             'properties': properties, 'required': list(required), 'additionalProperties': False},
@@ -97,7 +97,7 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                                 'records from no matches; an overview is not necessarily the whole profile.'}}
 
     def manage_paper(args):
-        from lodestar.web import paper_hub, paper_notes
+        from lodestar.web import paper_clips, paper_hub, paper_notes
         check_cancel()
         with app.lock, app.workspace() as ws, ws.conn:
             current=app.item(ws,item['id'])
@@ -111,7 +111,15 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             if args['action']=='list':
                 return paper_hub.catalog(ws,query=args.get('query',''),status=args.get('status',''))
             if not user_authored:
-                raise ValueError('后台研究不能替用户修改阅读状态或掌握自评')
+                raise ValueError('后台研究不能替用户写学习笔记或修改阅读状态和掌握自评')
+            if args['action']=='record_note':
+                clip=paper_clips.record(ws,current,args)
+                result={'id':clip['id'],'paper_id':clip['paper_id'],'status':clip['status'],'title':clip['title']}
+                if clip['status']=='ready':
+                    link=f"/papers?paper={clip['paper_id']}&clip={clip['id']}"
+                    result['url']=link
+                    app.record_action(ws,run_id,{'action':'paper_note',**result})
+                return result
             if 'note' in args:
                 raise ValueError('「我的笔记」由用户在论文页编辑')
             user_message=ws.conn.execute("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY id DESC LIMIT 1",(current['conversation_id'],)).fetchone()
@@ -323,9 +331,10 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
             {'query':{'type':'string','minLength':1,'maxLength':200}},search_history,['query']),
         'read_memory': definition('Read visible active personal/project/task facts and your user\'s learning evidence. query is an optional lexical filter; omit it for a bounded overview. Counts cover this space\'s visible notes, the current user\'s events and distinct technology/method profiles. Match counts and truncation flags disclose omitted records. Long evidence may be returned as an explicit omitted-text reference. Empty filtered results do not imply empty memory.',
                                  {'query': {'type': 'string'}}, read_memory),
-        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. list with id reads bounded discussion notes and organized selections for the current scope; consult them when continuing that paper. Check original evidence before treating these notes as established paper findings. The personal notebook is edited directly by the user. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status and mastery use study_revision. Never guess or increment versions. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
-            {'action':{'type':'string','enum':['list','save','update']},'id':{'type':'integer'},'revision':{'type':'integer'},'paper_revision':{'type':'integer','minimum':1},'study_revision':{'type':'integer','minimum':1},
+        'manage_paper': definition('List saved papers or save/update a paper on explicit user request. When asked to record or fill in a paper learning note (学习记录、补上笔记), use record_note with the paper id, a short title, the Markdown note, and message_id plus a verbatim selection from the current chat. Use search_history to find the source message and quote. Only status=ready confirms a saved note; use its returned URL. A learning note is an in-app record. Do not substitute a generated file or a reading status update. The personal notebook is edited directly by the user. list with id reads bounded discussion notes and organized selections for the current scope; consult them when continuing that paper. Check original evidence before treating these notes as established paper findings. Paper backlogs such as later learning belong here with status=later, never in manage_memory. Read status and mastery are independent. Change mastery only for explicit user self-assessment, never from assistant explanation or background reading. List first. Keywords are paper metadata: update keywords with paper_revision. Status and mastery use study_revision. Never guess or increment versions. A conflict returns current values and versions. Reapply only still-authorized fields. Identical updates are no-ops. Legacy revision aliases paper_revision for keyword-only updates, study_revision for study updates; mixed edits need both explicit versions. Save requires a real paper URL and title. Do not invent URLs. Existing papers keep curated metadata.',
+            {'action':{'type':'string','enum':['list','save','update','record_note']},'id':{'type':'integer'},'revision':{'type':'integer'},'paper_revision':{'type':'integer','minimum':1},'study_revision':{'type':'integer','minimum':1},
              'query':{'type':'string','maxLength':200},'title':{'type':'string','maxLength':300},'url':{'type':'string','maxLength':2000},
+             'message_id':{'type':'integer','minimum':1},'selection':{'type':'string','maxLength':4000},'note':{'type':'string','maxLength':6000},
              'keywords':{'type':'array','items':{'type':'string','minLength':1,'maxLength':80},'maxItems':30},
              'status':{'type':'string','enum':['inbox','later','reading','read','archived']},
              'mastery':{'type':'string','enum':['unknown','aware','understand','explain','apply']}},manage_paper,['action']),
@@ -358,7 +367,7 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
              'project_id': {'type': 'integer', 'minimum': 1}}, create_task, ['name', 'instruction', 'constraints', 'external_retrieval'])
     from lodestar.web import local_tools
     tools.update(local_tools.tools(app,item,run_id,check_cancel,definition,user_authored=user_authored,
-        execution_policy=execution_policy,on_progress=on_progress))
+        execution_policy=execution_policy,on_progress=on_progress,reference_text=reference_text))
     from lodestar.web import agenda, tool_effects
     tools.update(agenda.tools(app,item,run_id,check_cancel,definition,user_authored=user_authored))
     tools['manage_schedule']['reconcile_answer'] = agenda.reconcile_answer

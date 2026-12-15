@@ -99,3 +99,16 @@ test('paper evidence escapes quotes and old notes show their verification state'
  assert.match(html,/&lt;table&gt;/);
  assert.match(html,/Section 2/);
 });
+
+import {methodReference} from '../lodestar/web/static/paper-study.mjs';
+test('topic handoff distinguishes notes, excerpts and unknown evidence',()=>{
+ const paper={title:'A',canonical_url:'https://example.org/a'};
+ const note={topic:'性能',note:'解释'};
+ assert.match(methodReference(paper,note),/没有附原文摘录/);
+ const result=methodReference(paper,{...note,paper_evidence:[
+   {read_depth:'abstract',quote:'summary',url:paper.canonical_url},
+   {quote:'unsafe',url:'javascript:alert(1)'}]});
+ assert.match(result,/摘要摘录/);
+ assert.match(result,/学习笔记/);
+ assert.doesNotMatch(result,/unsafe/);
+});

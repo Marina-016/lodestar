@@ -19,6 +19,7 @@ import uuid
 
 from lodestar.web.memory import MemoryBusy
 from lodestar.web.engineering_audit import canonical_name, load_index, verification
+from lodestar.web import engineering_source
 
 ROOT = Path(__file__).resolve().parents[2] / 'docs'
 MAX_BYTES = 240_000
@@ -26,6 +27,25 @@ MAX_FILES = 300
 CATEGORIES = ('系统总览', 'Harness 与工具', '记忆与上下文', '交互与界面', '验证与发布', '研究与实验', '其他文档')
 DESIGN_STATES = {'review': '待核对', 'draft': '草案', 'accepted': '已采纳', 'historical': '历史方案'}
 IMPLEMENTATION_STATES = {'unchecked': '待验证', 'planned': '待实现', 'partial': '部分实现', 'implemented': '已实现'}
+
+
+def file_diff(path, previous, proposed):
+    return '\n'.join(difflib.unified_diff(previous.splitlines(), proposed.splitlines(),
+                                         fromfile='a/' + path, tofile='b/' + path, lineterm=''))
+
+
+def replace_file(path, payload):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.engineering-', delete=False) as stream:
+            temp = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 class EngineeringStore:
@@ -115,7 +135,7 @@ class EngineeringStore:
             meta['implementation_status'] = 'unchecked'
         for key in ('related', 'code'):
             values = meta.get(key, [])
-            meta[key] = [p for p in values if isinstance(p, str)][:12] if isinstance(values, list) else []
+            meta[key] = [p for p in values if isinstance(p, str)] if isinstance(values, list) else []
         return meta
 
     def detail(self, name):
@@ -127,28 +147,88 @@ class EngineeringStore:
         # Directory labels/order are presentation; changing them must not stale an editor draft.
         revision_metadata = {k: v for k, v in metadata.items() if not k.startswith('nav_') and k != 'verification'}
         revision = hashlib.sha256((digest + json.dumps(revision_metadata, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
+        check = verification(self.root.parent, name, metadata)
+        spec_pending = check['status'] == 'unreviewed' or 'docs/' + name in check['changed']
+        generation = self._generation_status(content, metadata)
         return {'path': name, 'title': heading.group(1) if heading else Path(name).stem,
                 'content': content, 'digest': digest, 'size': len(raw),
                 'revision': revision,
                 'modified_at': datetime.fromtimestamp(self._path(name).stat().st_mtime, timezone.utc).isoformat(),
-                **metadata, 'code_verification': verification(self.root.parent, name, metadata)}
+                **metadata, 'code_verification': check, 'spec_pending': spec_pending, 'generation': generation}
+
+    def _generation_status(self, content, spec):
+        try:
+            files, sections = engineering_source.assemble(content, spec)
+            if not files:
+                return None
+            changed = []
+            for path, expected in files.items():
+                try:
+                    _, actual = engineering_source.read_source(self.root.parent, path)
+                except (ValueError, OSError):
+                    changed.append(path)
+                else:
+                    if not engineering_source.matching(actual, expected):
+                        changed.append(path)
+            return {'status': 'drifted' if changed else 'matched', 'sections': sections, 'changed': changed}
+        except (ValueError, OSError) as exc:
+            return {'status': 'invalid', 'sections': {}, 'error': str(exc)}
+
+    def read_source(self, name, path):
+        name=self.canonical_path(name)
+        meta=self._index().get(name,{})
+        if not isinstance(path,str) or not isinstance(meta,dict) or not any(
+            isinstance(meta.get(key),list) and path in meta[key] for key in ('code','tests')
+        ):
+            raise LookupError('该文件不在这篇文档的关联代码中')
+        parts=PurePosixPath(path).parts
+        root=self.root.parent
+        candidate=root.joinpath(*parts)
+        generated = path in engineering_source.generated_paths(meta)
+        if (path!='/'.join(parts) or any(part in ('.','..','.git') or ':' in part or '\\' in part for part in parts)
+            or not candidate.resolve().is_relative_to(root) or not generated and candidate.suffix.lower() not in
+            {'.py','.mjs','.cjs','.js','.ts','.html','.css','.json','.toml','.yaml','.yml','.md','.ps1','.svg','.rs','.txt'}):
+            raise ValueError('该路径不能作为代码预览')
+        if not candidate.is_file():
+            raise LookupError('本地关联文件不存在')
+        with candidate.open('rb') as stream:
+            raw=stream.read(MAX_BYTES+1)
+        result = {'path':path,'text':raw[:MAX_BYTES].decode('utf-8-sig',errors='replace'),
+                  'truncated':len(raw)>MAX_BYTES}
+        if generated:
+            files, sections = engineering_source.assemble(self._read(name)[1], meta)
+            if engineering_source.matching(raw, files[path]):
+                result['sections'] = sections[path]
+        return result
 
     def catalog(self, query=''):
         if not isinstance(query, str) or len(query) > 200:
             raise ValueError('搜索词过长')
         files = sorted(self.root.rglob('*.md')) if self.root.is_dir() else []
+        index = self._index()
+        digest_cache = {}
         documents, skipped = [], 0
         for path in files[:MAX_FILES]:
             name = path.relative_to(self.root).as_posix()
             try:
-                doc = self.detail(name)
+                raw, content = self._read(name)
             except (ValueError, LookupError, OSError, UnicodeError):
                 skipped += 1
                 continue
-            label = doc.get('nav_title') if isinstance(doc.get('nav_title'), str) else ''
-            if query.casefold() in (name + '\n' + label + '\n' + doc['content']).casefold():
-                doc.pop('content')
-                documents.append(doc)
+            seed = index.get(name, {})
+            label = seed.get('nav_title', '') if isinstance(seed, dict) else ''
+            if query.casefold() not in (name + '\n' + str(label) + '\n' + content).casefold():
+                continue
+            meta = self._metadata(name, hashlib.sha256(raw).hexdigest(), index)
+            heading = re.search(r'^#\s+(.+?)\s*#*$', content, re.M)
+            digest_cache['docs/' + name] = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()
+            check = verification(self.root.parent, name, meta, digest_cache)
+            summary = {key: meta[key] for key in ('nav_title','nav_order','nav_section','category','design_status','code')
+                       if key in meta}
+            documents.append({**summary, 'path': name, 'title': heading.group(1) if heading else path.stem,
+                              'generation': bool(meta.get('generated')),
+                              'code_verification': check,
+                              'spec_pending': check['status'] == 'unreviewed' or 'docs/' + name in check['changed']})
         return {'documents': documents, 'categories': CATEGORIES, 'design_states': DESIGN_STATES,
                 'implementation_states': IMPLEMENTATION_STATES, 'root': str(self.root),
                 'available': self.root.is_dir(), 'skipped': skipped, 'truncated': len(files) > MAX_FILES}
@@ -185,10 +265,75 @@ class EngineeringStore:
 
     def preview(self, data):
         name, _, previous, _, content, meta, _ = self._proposal(data)
-        lines = list(difflib.unified_diff(previous.splitlines(), content.splitlines(),
-                     fromfile='docs/' + name, tofile='docs/' + name, lineterm=''))
-        raw = '\n'.join(lines)
-        return {'diff': raw[:100_000], 'truncated': len(raw) > 100_000, 'metadata': meta}
+        raw = file_diff('docs/' + name, previous, content)
+        result = {'diff': raw[:100_000], 'truncated': len(raw) > 100_000, 'metadata': meta}
+        plan = self._source_plan(name, previous, content, data.get('revision'))
+        if plan:
+            token, originals, updates, _ = plan
+            diff = '\n\n'.join(file_diff(path, originals[path].decode('utf-8'), updates[path].decode('utf-8'))
+                                for path in updates if originals[path] != updates[path])
+            result['generation'] = {'review': token, 'diff': diff[:100_000],
+                                    'truncated': len(diff) > 100_000, 'files': list(updates)}
+        return result
+
+    def _source_plan(self, name, previous, content, revision):
+        specs = self._index()
+        spec = specs.get(name, {})
+        if not engineering_source.generated_paths(spec):
+            return None
+        engineering_source.generated_owners(specs)
+        old, _ = engineering_source.assemble(previous, spec)
+        generated, _ = engineering_source.assemble(content, spec)
+        originals, updates, targets = {}, {}, {}
+        for path, proposed in generated.items():
+            try:
+                targets[path], raw = engineering_source.read_source(self.root.parent, path)
+            except ValueError as exc:
+                raise MemoryBusy(f'无法核对 {path}：{exc}') from None
+            if not engineering_source.matching(raw, old[path]):
+                raise MemoryBusy(f'源码已独立修改：{path}。请先将改动合并到文档，再重新核对。')
+            originals[path] = raw
+            if engineering_source.matching(raw, proposed):
+                updates[path] = raw
+            else:
+                updates[path] = engineering_source.packaged_bytes(proposed, spec, path)
+        token = engineering_source.review_digest(revision, content, originals)
+        return token, originals, updates, targets
+
+    def _save_generated(self, name, path, previous, original_digest, content, meta, data, plan):
+        token, originals, updates, targets = plan
+        if data.get('source_review') != token:
+            raise MemoryBusy('文档与源码组合已变化，请重新预览差异。')
+        old_doc, _ = self._read(name)
+        if hashlib.sha256(old_doc).hexdigest() != original_digest:
+            raise MemoryBusy('文档已变化，请重新读取后合并。')
+        payload = old_doc if content == previous else content.encode('utf-8')
+        writes = [(targets[key], originals[key], updates[key]) for key in updates
+                  if originals[key] != updates[key]]
+        if payload != old_doc:
+            writes.append((path, old_doc, payload))
+        current = self.detail(name)
+        before = {key: current[key] for key in meta}
+        with closing(self._db()) as conn, conn:
+            self._record(conn, name, previous, original_digest, before, 'before')
+        changed = []
+        try:
+            for key, target in targets.items():
+                if target.read_bytes() != originals[key]:
+                    raise MemoryBusy(f'预览后源码已变化：{key}。请重新核对。')
+            for target, original, updated in writes:
+                if target.read_bytes() != original:
+                    raise MemoryBusy('预览后文件已变化，请重新核对。')
+                replace_file(target, updated)
+                changed.append((target, original, updated))
+            with closing(self._db()) as conn, conn:
+                self._record(conn, name, content, hashlib.sha256(payload).hexdigest(), meta, 'saved')
+        except BaseException:
+            for target, original, updated in reversed(changed):
+                if target.read_bytes() == updated:
+                    replace_file(target, original)
+            raise
+        return {**self.detail(name), 'updated_source_count': sum(originals[key] != updates[key] for key in updates)}
 
     def _record(self, conn, name, content, digest, metadata, kind):
         conn.execute('INSERT INTO engineering_revisions VALUES(?,?,?,?,?,?,?,?)',
@@ -199,6 +344,9 @@ class EngineeringStore:
         name, path, previous, original_digest, content, meta, creating = self._proposal(data)
         if not self.root.is_dir():
             raise ValueError('当前安装没有仓库 docs 目录')
+        plan = self._source_plan(name, previous, content, data.get('revision'))
+        if plan:
+            return self._save_generated(name, path, previous, original_digest, content, meta, data, plan)
         # Persist the recoverable pre-image before touching the repository file.
         with closing(self._db()) as conn, conn:
             if not creating:

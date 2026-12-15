@@ -62,7 +62,7 @@ function localHistoryUrl(value) {
 function inline(text, links) {
   text = linkRow(text);
   const token =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|<\[[^\]\n]+\]\([^\s)]+\)>|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![=\\A-Za-z0-9_])==(?=[^\s=])(?:(?!==)[^\n])+?(?<![\s=])==(?!=|[A-Za-z0-9_])|<\[[^\]\n]+\]\([^\s)]+\)>|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
   let out = "",
     cursor = 0;
   for (const match of text.matchAll(token)) {
@@ -72,6 +72,8 @@ function inline(text, links) {
       out += `<code>${escape(part.slice(1, -1))}</code>`;
     else if (part.startsWith("**"))
       out += `<strong>${inline(part.slice(2, -2), links)}</strong>`;
+    else if (part.startsWith("=="))
+      out += `<mark class="answer-highlight">${inline(part.slice(2, -2), links)}</mark>`;
     else {
       const link = part.startsWith("<") && part.endsWith(">") ? part.slice(1,-1) : part;
       let label = link,

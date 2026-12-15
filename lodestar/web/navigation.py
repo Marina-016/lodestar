@@ -1,8 +1,9 @@
 """Render the shared navigation before first paint; JS only binds interactions."""
 from html import escape
-from urllib.parse import quote
+from time import monotonic_ns
+from urllib.parse import quote, urlencode
 
-BRAND_ICON = '/icon.svg?v=hourglass-1'
+BRAND_ICON = '/icon.svg?v=infinity-6'
 
 GLYPHS = {
     'home': '<path d="M7.5 18.5 3.5 21V6A2.5 2.5 0 0 1 6 3.5h12A2.5 2.5 0 0 1 20.5 6v10A2.5 2.5 0 0 1 18 18.5Z"/><circle cx="8" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="12" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="16" cy="11" r=".85" fill="currentColor" stroke="none"/>',
@@ -16,6 +17,7 @@ GLYPHS = {
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'panel': '<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16m6-11-3 3 3 3"/>',
     'panelOpen': '<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16m4-11 3 3-3 3"/>',
+    'refresh': '<path d="M20 11a8 8 0 1 0 1.2 5.1M20 5v6h-6"/>',
 }
 
 
@@ -38,7 +40,7 @@ def render(path, items=(), current='main', *, paper_page=False):
     home = (f'<button class="nav-item{" active" if current == "main" else ""}" id="home"'
             + (' aria-current="page"' if current == 'main' else '')
             + f'>{icon("home")}<span>主对话</span><kbd class="shortcut" id="home-shortcut">Ctrl 1</kbd></button>') if chat else entry('/?item=main', '', '主对话', 'home', '回到主对话')
-    agenda = f'<button type="button" class="nav-item" id="agenda-open" aria-haspopup="dialog">{icon("calendar")}<span>日程</span></button>' if chat else entry('/?agenda=1', '', '日程', 'calendar', '查看每日日程')
+    agenda = entry('/agenda', 'agenda-open', '日程', 'calendar', '查看每日日程')
     tasks = [t for t in items if t['id'] != 'main']
     visible = [t for t in tasks if t.get('status') != 'archived']
     rows = []
@@ -53,25 +55,31 @@ def render(path, items=(), current='main', *, paper_page=False):
     all_tasks = '<button type="button" class="nav-all" id="task-center">查看全部</button>' if chat else '<a class="nav-all" href="/?tasks=1">查看全部</a>'
     create = f'<button class="new-task-button" id="new-task" title="为一个研究课题建立独立任务">{icon("plus")}<span>新建任务</span></button>' if chat else f'<a class="new-task-button" href="/?new-task=1">{icon("plus")}<span>新建任务</span></a>'
     archived = sum(t.get('status') == 'archived' for t in tasks)
-    empty = '任务已归档，可展开下方列表找回。' if chat and archived else '任务已归档，可在“查看全部”中找回。' if archived else '暂无研究任务'
+    empty = '已归档任务可在「查看全部」中找回' if archived and not chat else '暂无研究任务'
     archived_toggle = (f'<button class="subtle archived-toggle" id="archived-toggle" aria-expanded="false" aria-controls="task-list"'
                        + (' hidden' if not archived else '') + f'>查看已归档任务（{archived}）</button>') if chat else ''
     return f'''<aside class="sidebar" id="sidebar" aria-label="工作空间导航">
       <div class="sidebar-heading"><a class="brand" href="/"><span class="brand-mark"><img src="{BRAND_ICON}" width="26" height="26" alt="" /></span><span>Lodestar</span></a><button type="button" class="icon-button sidebar-collapse" id="sidebar-toggle" title="收起导航栏" aria-label="收起导航栏" aria-controls="sidebar" aria-expanded="true">{icon('panel')}</button></div>
-      <nav aria-label="工作空间"><div class="nav-group nav-primary" aria-label="常用入口">{home}{agenda}
+      <nav aria-label="工作空间"><div class="nav-group nav-primary" aria-label="常用入口">{home}
+        {entry('/papers', 'nav-papers', '论文', 'paper', '从 arXiv 找论文、继续学习和查看笔记')}
         {entry('/projects', 'projects' if chat else 'nav-projects', '项目', 'project', '管理项目、工作区与关联研究')}
-        {entry('/papers', 'nav-papers', '论文', 'paper', '阅读进度、关键词和掌握情况')}
         {entry('/memory', 'memory' if chat else 'nav-memory', '记忆', 'memory', '管理个人偏好、项目事实和任务备注')}
+        {agenda}
       </div><div class="nav-group nav-tools"><div class="nav-group-label">研究工具</div>
-        {entry('/research', '', '研究收件箱', 'inbox', '查看项目里的候选论文和研究结果')}
+        {entry('/research', '', '研究收件箱', 'inbox', '筛选候选论文、管理项目订阅和评估适用性')}
+        {entry('/engineering', 'nav-engineering', '工程设计', 'engineering', '架构、设计文档与关联代码')}
         {entry('/history', '', '搜索对话', 'search', '查找以前的聊天消息和来源')}
       </div><div class="nav-group nav-task-group"><div class="nav-section"><span>研究任务 <span id="task-count" class="section-count">{len(tasks)}</span></span>{all_tasks}</div>{create}
-        <div id="task-list" class="task-list">{''.join(rows)}</div><p id="tasks-empty" class="sidebar-empty"{' hidden' if visible else ''}>{empty}</p>{archived_toggle}
-      </div></nav><div class="sidebar-bottom"><details class="sidebar-more"{' open' if selected == '/engineering' else ''}><summary>更多</summary>
-        {entry('/engineering', 'nav-engineering', '工程设计', 'engineering', '架构、设计文档与决策记录')}
-      </details><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
+        <div class="task-collection"><div id="task-list" class="task-list">{''.join(rows)}</div><p id="tasks-empty" class="sidebar-empty"{' hidden' if visible or (chat and archived) else ''}>{empty}</p>{archived_toggle}</div>
+      </div></nav><div class="sidebar-bottom"><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
     </aside>'''
 
 
 def reopen_button():
     return f'<button type="button" class="icon-button sidebar-reopen" id="sidebar-reopen" title="展开导航栏" aria-label="展开导航栏" aria-controls="sidebar" aria-expanded="true">{icon("panelOpen")}</button>'
+
+
+def refresh_link(path, query):
+    href = path + '?' + urlencode({**query, '_refresh': monotonic_ns()}, doseq=True)
+    return (f'<a class="icon-button" id="reload-page" href="{escape(href, quote=True)}"'
+            f' title="刷新页面" aria-label="刷新页面">{icon("refresh")}</a>')

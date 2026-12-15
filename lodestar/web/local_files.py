@@ -132,15 +132,16 @@ def listing(ws,item_id,path='',depth=2):
 def search(ws,item_id,query,path=''):
     if not isinstance(query,str) or not 1<=len(query)<=200:raise ValueError('搜索词应为 1–200 字')
     work=require(ws,item_id);root=Path(work['root']);matches=[];scanned=0;budget=8000000;truncated=False
+    needle=query.casefold()
     for file in walk(root,path,32):
         if not file.is_file() or not text_file(file):continue
+        if scanned>=1000 or budget<=0 or len(matches)>=60:truncated=True;break
         scanned+=1
-        if scanned>1000 or budget<=0 or len(matches)>=60:truncated=True;break
         try:data=read_bytes(file,min(MAX_TEXT,budget));text=decode(data)
         except (ValueError,OSError):continue
         budget-=len(data)
         for i,line in enumerate(text.splitlines(),1):
-            if query.casefold() in line.casefold():
+            if needle in line.casefold():
                 matches.append({'path':file.relative_to(root).as_posix(),'line':i,'text':line[:400]})
                 if len(matches)>=60:truncated=True;break
     return {'matches':matches,'scanned_files':scanned,'truncated':truncated}

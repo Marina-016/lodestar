@@ -4,13 +4,40 @@ from unittest.mock import patch
 
 from tests.test_dialogue import DialogueTests, answer
 from lodestar.agent.conversation import ConversationAgent
-from lodestar.agent.paper_recommendations import discovery_request
+from lodestar.agent.paper_recommendations import discovery_request, match_named_paper, named_paper_lookup
 from lodestar.memory import repo
 
 
 class PaperRecommendationTests(unittest.TestCase):
     setUp = DialogueTests.setUp
     tearDown = DialogueTests.tearDown
+
+    def test_named_lookup_does_not_accept_a_paper_with_a_similar_name(self):
+        self.assertEqual(named_paper_lookup('查找 fixture topic 的论文'),'')
+        self.assertEqual(named_paper_lookup('找一下 Spider 2.0 的论文'),'Spider 2.0')
+        variant = {'url':'https://arxiv.org/abs/2607.06229','title':'Spider 2.0-AIFunc: An Extension'}
+        original = {'url':'https://arxiv.org/abs/2411.07763','title':'Spider 2.0: Enterprise Workflows'}
+        self.assertIsNone(match_named_paper('Spider 2.0',[variant]))
+        self.assertEqual(match_named_paper('Spider 2.0',[variant,original]),original)
+        agent = ConversationAgent(self.ws,self.llm)
+        self.llm.dialogue_step.return_value = answer('找到了一个相关基准。')
+        with patch('lodestar.tools.registry.call_tool', return_value={'sources':[variant]}) as tool:
+            result = agent.turn(agent.start(),'Spider 2.0 找一下关于他的论文',track_exposure=False)
+        self.assertEqual(tool.call_args_list[0].args[1],'search_papers')
+        self.assertEqual(tool.call_args_list[1].args[1],'search_web')
+        self.assertEqual(result['request_intent'],'paper_lookup')
+        self.assertEqual(result['paper_delivery']['status'],'not_found')
+
+    def test_decline_targets_previous_paper_without_granting_study_to_candidate(self):
+        old = {'url':'https://arxiv.org/abs/2612.07941','title':'Denoising Predictive Coding','source_type':'paper'}
+        new = {'url':'https://arxiv.org/abs/2612.07926','title':'UnderPar','source_type':'paper'}
+        agent = ConversationAgent(self.ws,self.llm)
+        session = agent.start()
+        repo.add_message(self.ws.conn,session,'assistant',old['title'],metadata={'paper_focus':old})
+        self.llm.dialogue_step.return_value = answer('换成 [UnderPar]('+new['url']+')')
+        result = agent.turn(session,'不想读这篇，你换一篇吧',track_exposure=False)
+        self.assertEqual(result['request_intent'],'paper_declined')
+        self.assertEqual(result['paper_activity']['target'],old)
 
     def test_link_corrections_keep_the_actual_paper_and_do_not_call_the_model(self):
         agent = ConversationAgent(self.ws, self.llm)
@@ -38,6 +65,29 @@ class PaperRecommendationTests(unittest.TestCase):
         agent = ConversationAgent(self.ws, self.llm)
         result = agent.turn(agent.start(), '论文链接', track_exposure=False)
         self.assertEqual(result['source_details'], [])
+        self.assertIn('哪篇论文', result['answer'])
+        self.llm.dialogue_step.assert_not_called()
+
+    def test_compound_link_request_does_not_discard_the_second_instruction(self):
+        agent = ConversationAgent(self.ws, self.llm)
+        session = agent.start()
+        paper = {'url': 'https://arxiv.org/abs/2609.12354', 'title': 'CueMem: Memory'}
+        repo.add_message(self.ws.conn, session, 'assistant', paper['title'], metadata={'source_details': [paper]})
+        self.llm.dialogue_step.return_value = answer(f"[原文]({paper['url']})\n摘要给出了记忆检索方案。")
+        result = agent.turn(session, '给我这篇论文的链接，顺便概括主要结论', track_exposure=False)
+        self.assertIn('记忆检索方案', result['answer'])
+        self.llm.dialogue_step.assert_called_once()
+
+    def test_multiple_referenced_papers_require_a_title_for_a_bare_link_request(self):
+        agent = ConversationAgent(self.ws, self.llm)
+        session = agent.start()
+        first = {'url': 'https://arxiv.org/abs/2609.12354', 'title': 'CueMem: Memory'}
+        second = {'url': 'https://arxiv.org/abs/2611.08453', 'title': 'TokenEconomizer: Efficiency'}
+        repo.add_message(self.ws.conn, session, 'assistant', first['title'], metadata={'paper_focus': first})
+        repo.add_message(self.ws.conn, session, 'user', '比较两篇论文的方法')
+        repo.add_message(self.ws.conn, session, 'assistant', first['title'] + '\n' + second['title'],
+                         metadata={'paper_focus': None, 'referenced_papers': [first, second]})
+        result = agent.turn(session, '论文链接', track_exposure=False)
         self.assertIn('哪篇论文', result['answer'])
         self.llm.dialogue_step.assert_not_called()
 

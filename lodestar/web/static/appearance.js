@@ -19,11 +19,11 @@ function contrastRatio(a,b) {
 function foreground(background) {
   return contrastRatio(background,'#000000')>contrastRatio(background,'#ffffff') ? '#000000' : '#ffffff';
 }
-function readableAccent(color) {
+function readableAccent(color,minimum=4.5) {
   const channels=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
   for(let step=0;step<=20;step++) {
     const shade='#'+channels.map(v=>Math.round(v*(1-step/20)).toString(16).padStart(2,'0')).join('');
-    if(contrastRatio(shade,'#ffffff')>=4.5) return shade;
+    if(contrastRatio(shade,'#ffffff')>=minimum) return shade;
   }
   return '#000000';
 }
@@ -33,6 +33,9 @@ function appearanceTokens(value) {
   const bubble=settings.bubble==='default' ? '#f5f5f7' : settings.bubble;
   return {'--accent':accent,'--focus':accent+'26','--focus-border':accent+'66',
     '--accent-line':accent+'30','--accent-selection':accent+'1a','--accent-soft':accent+'0d','--accent-outline':accent+'24',
+    '--table-head-bg':custom ? raw+'14' : 'var(--surface)',
+    '--table-head-ink':custom ? readableAccent(raw,5.6) : 'var(--secondary)',
+    '--table-accent-line':custom ? accent+'30' : 'var(--line)',
     '--primary-bg':custom ? raw : '#1d1d1f','--primary-fg':custom ? foreground(raw) : '#ffffff',
     '--primary-hover':custom ? raw : '#3a3a3c','--primary-border':custom ? accent+'40' : 'transparent',
     '--nav-active-bg':custom ? raw+'12' : '#ffffff','--nav-active-ink':custom ? accent : '#1d1d1f',

@@ -54,7 +54,8 @@ def build(workspace):
         raise ValueError('没有找到 Windows .NET Framework 编译器，暂时无法打开桌面小 lolo。')
     directory = Path(workspace) / 'desktop-companion'
     directory.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:12]
+    icon = ASSETS / 'lodestar.ico'
+    digest = hashlib.sha256(SOURCE.read_bytes() + icon.read_bytes()).hexdigest()[:12]
     output = directory / f'lolo-{digest}.exe'
     if not output.is_file():
         references = ['System.dll', 'System.Core.dll', 'System.Web.Extensions.dll',
@@ -62,7 +63,7 @@ def build(workspace):
         references += [str(framework / 'WPF' / name) for name in
                        ('PresentationFramework.dll', 'PresentationCore.dll', 'WindowsBase.dll')]
         result = subprocess.run([str(compiler), '/nologo', '/target:winexe', '/codepage:65001',
-            '/optimize+', '/out:' + str(output), *('/reference:' + name for name in references), str(SOURCE)],
+            '/optimize+', '/win32icon:' + str(icon), '/out:' + str(output), *('/reference:' + name for name in references), str(SOURCE)],
             capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         if result.returncode:
             # Keep compiler details local; no model requests or prompt content.

@@ -70,25 +70,20 @@ def upsert_concept(conn: sqlite3.Connection, name: str, status: str = "unknown",
     return {"old": old, "new": new}
 
 
-def get_concept(conn: sqlite3.Connection, name: str) -> Optional[dict]:
-    row = conn.execute("SELECT * FROM concepts WHERE name=?", (name,)).fetchone()
-    if row is None:
-        return None
+def _concept(row: sqlite3.Row) -> dict:
     d = dict(row)
     d["notes"] = _loads(d.get("notes"), [])
     d["related"] = _loads(d.get("related"), [])
     return d
 
 
+def get_concept(conn: sqlite3.Connection, name: str) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM concepts WHERE name=?", (name,)).fetchone()
+    return _concept(row) if row is not None else None
+
+
 def list_concepts(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("SELECT * FROM concepts ORDER BY updated_at DESC").fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["notes"] = _loads(d.get("notes"), [])
-        d["related"] = _loads(d.get("related"), [])
-        out.append(d)
-    return out
+    return [_concept(row) for row in conn.execute("SELECT * FROM concepts ORDER BY updated_at DESC")]
 
 
 def search_concepts(conn: sqlite3.Connection, query: str, limit: int = 10) -> list[dict]:
@@ -110,13 +105,7 @@ def search_concepts(conn: sqlite3.Connection, query: str, limit: int = 10) -> li
             "SELECT * FROM concepts WHERE name LIKE ? OR notes LIKE ? LIMIT ?",
             (f"%{query}%", f"%{query}%", limit),
         ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["notes"] = _loads(d.get("notes"), [])
-        d["related"] = _loads(d.get("related"), [])
-        out.append(d)
-    return out
+    return [_concept(row) for row in rows]
 
 
 def seed_concepts(conn: sqlite3.Connection, items: list[dict]) -> int:

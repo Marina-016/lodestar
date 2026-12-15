@@ -1,10 +1,12 @@
 import './appearance.js';
 import {initializeRetrievalStatus} from './retrieval-status.mjs';
+import {initializePageRefresh} from './ui.mjs';
 const {APPEARANCE_KEY,normalizeAppearance,contrastRatio,appearanceTokens,readAppearance,applyAppearance}=globalThis.LodestarAppearance;
 export {normalizeAppearance,contrastRatio,appearanceTokens};
 
 // Shared navigation is rendered by the HTTP adapter before first paint.
-export function initializeNavigation() {
+export function initializeNavigation({replaceOnRefresh=false}={}) {
+  initializePageRefresh({replace:replaceOnRefresh});
   applyAppearance(readAppearance());
   for(const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close',()=>clearFormError(dialog));
@@ -52,41 +54,44 @@ export function initializeNavigation() {
 
 }
 
-// Secondary workspace pages share the same mobile focus boundary and task links.
-export async function initializePageNavigation() {
-  const $=s=>document.querySelector(s),sidebar=$('#sidebar'),main=$('#main'),menu=$('#menu'),backdrop=$('#nav-backdrop');
-  if(!sidebar||!main||!menu||!backdrop)return;
-  function close(restore=false) {
-    sidebar.classList.remove('open');backdrop.hidden=true;main.inert=false;menu.setAttribute('aria-expanded','false');
-    if(restore)menu.focus();
+export function trapFocus(event, scope) {
+  if (event.key !== 'Tab' || !scope) return;
+  const controls = [...scope.querySelectorAll('a[href],button,summary,input,select,textarea,[tabindex="0"]')]
+    .filter(element => !element.disabled && element.getClientRects().length);
+  const [first, last] = [controls[0], controls.at(-1)];
+  if (!first || document.activeElement !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+}
+
+export function initializeMobileNavigation({initialFocus='a', keyboard=true} = {}) {
+  const sidebar = document.querySelector('#sidebar');
+  const main = document.querySelector('#main');
+  const menu = document.querySelector('#menu');
+  const backdrop = document.querySelector('#nav-backdrop');
+  function setOpen(open) {
+    sidebar.classList.toggle('open', open);
+    main.inert = open;
+    backdrop.hidden = !open;
+    menu.setAttribute('aria-expanded', String(open));
   }
-  menu.onclick=()=>{
-    if(sidebar.classList.contains('open'))return close(true);
-    sidebar.classList.add('open');backdrop.hidden=false;main.inert=true;menu.setAttribute('aria-expanded','true');sidebar.querySelector('a,button')?.focus();
+  function close(restoreFocus = false) {
+    setOpen(false);
+    if (restoreFocus) menu.focus();
+  }
+  menu.onclick = () => {
+    if (sidebar.classList.contains('open')) return close(true);
+    setOpen(true);
+    sidebar.querySelector(initialFocus)?.focus();
   };
-  backdrop.onclick=()=>close(true);
-  document.addEventListener('keydown',event=>{
-    if(!sidebar.classList.contains('open'))return;
-    if(event.key==='Escape')return close(true);
-    if(event.key!=='Tab')return;
-    const links=[...sidebar.querySelectorAll('a[href],button:not([disabled]),summary')].filter(e=>e.getClientRects().length);
-    const first=links[0],last=links.at(-1);
-    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
-    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  backdrop.onclick = () => close(true);
+  if (keyboard) document.addEventListener('keydown', event => {
+    if (!sidebar.classList.contains('open') || document.querySelector('dialog[open]')) return;
+    if (event.key === 'Escape') close(true);
+    else trapFocus(event, sidebar);
   });
-  window.addEventListener('resize',()=>{if(innerWidth>760)close();});
-  try {
-    const response=await fetch('/api/library');if(!response.ok)return;
-    const value=await response.json(),tasks=value.items.filter(t=>t.id!=='main'&&t.status!=='archived');
-    $('#task-count').textContent=value.items.filter(t=>t.id!=='main').length;
-    $('#tasks-empty').hidden=!!tasks.length;
-    $('#tasks-empty').textContent=value.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
-    const rows=tasks.map(t=>{
-      const link=document.createElement('a');link.className='nav-item';link.href='/?item='+encodeURIComponent(t.id);
-      const label=document.createElement('span');label.className='task-name';label.textContent=t.name;link.append(label);return link;
-    });
-    $('#task-list').replaceChildren(...rows);
-  }catch{$('#tasks-empty').textContent='任务列表暂时不可用';}
+  window.addEventListener('resize', () => { if (innerWidth > 760) close(); });
+  return close;
 }
 
 

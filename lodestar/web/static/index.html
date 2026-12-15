@@ -93,8 +93,8 @@
             <svg><use href="#i-menu" /></svg>
           </button>
           <div class="breadcrumb">
-            <span id="space-name">主对话</span><span class="divider">/</span
-            ><span id="space-subtitle">持续研究</span>
+            <span id="space-name"></span><span class="divider">/</span
+            ><span id="space-subtitle"></span>
           </div>
           <div class="header-actions">
             <button type="button" class="context-button" id="local-work" aria-label="工作目录与产物" aria-haspopup="dialog" title="工作目录与产物"><svg aria-hidden="true"><use href="#i-project" /></svg><span>文件</span></button>
@@ -107,41 +107,23 @@
               <svg aria-hidden="true"><use href="#i-context" /></svg>
               <span>对话设置</span>
             </button>
+            __PAGE_REFRESH__
           </div>
         </header>
         <div class="scroll-area" id="scroll-area">
           <details id="current-work" class="current-work" hidden><summary>正在推进</summary><div></div></details>
-          <section class="welcome" id="welcome">
+          <section class="welcome" id="welcome" hidden>
             <div class="welcome-mark">
               <img src="__BRAND_ICON__" width="42" height="42" alt="" />
             </div>
-            <div class="eyebrow">Lodestar</div>
-            <h1>今天，想推进什么？</h1>
-            <p>
-              从一个问题开始。
-            </p>
-            <div class="suggestions" aria-label="研究灵感">
-              <button data-prompt="推荐一篇值得读的新论文，先简短说明研究问题和为什么值得读。" title="填入论文发现问题">
-                <span class="suggest-icon"><svg><use href="#i-paper" /></svg></span>
-                <span class="suggestion-copy"><strong>推荐一篇论文</strong><span>看看最近值得读的研究</span></span>
-                <svg class="suggestion-arrow"><use href="#i-diagonal" /></svg>
-              </button>
-              <button data-prompt="用一个简单例子解释 Agent harness，并说明何时需要它。" title="填入技术讲解问题">
-                <span class="suggest-icon"><svg><use href="#i-think" /></svg></span>
-                <span class="suggestion-copy"><strong>理解一项技术</strong><span>从一个具体的例子开始</span></span>
-                <svg class="suggestion-arrow"><use href="#i-diagonal" /></svg>
-              </button>
-              <button data-prompt="我想把一项新技术用在项目中，帮我梳理需要提供的信息和最小验证思路。" title="填入项目探索问题">
-                <span class="suggest-icon"><svg><use href="#i-lab" /></svg></span>
-                <span class="suggestion-copy"><strong>探索项目思路</strong><span>让一个想法可以被验证</span></span>
-                <svg class="suggestion-arrow"><use href="#i-diagonal" /></svg>
-              </button>
-            </div>
+            <h1>今天想研究什么？</h1>
+            <p>和 lolo 一起读论文，把新方法用到项目里。</p>
           </section>
           <section
             class="messages"
             id="messages"
             aria-label="对话记录"
+            hidden
           ></section>
           <div id="new-chat-preview" hidden></div>
         </div>
@@ -152,7 +134,7 @@
             id="run-status"
             role="status"
             aria-live="polite"
-          ></div>
+          >正在加载对话…</div>
           <form class="composer" id="composer">
             <section class="reference-input" id="reference-input" hidden aria-label="参考文本">
               <div class="reference-input-head">
@@ -169,11 +151,12 @@
             ><textarea
               id="prompt"
               rows="2"
-              placeholder="写下问题，或告诉 lolo 接下来要做什么…"
+              placeholder="粘贴 arXiv 链接、编号，或直接提问…"
             ></textarea>
             <div class="composer-toolbar">
               <div class="model-controls">
-                <button type="button" class="reference-button" id="add-reference" title="添加引用或参考文本"><svg aria-hidden="true"><use href="#i-plus" /></svg><span>参考文本</span></button>
+                <button type="button" class="reference-button arxiv-button" data-arxiv aria-haspopup="dialog" aria-label="在 arXiv 找论文"><svg aria-hidden="true"><use href="#i-book" /></svg>arXiv</button>
+                <button type="button" class="reference-button" id="add-reference" aria-label="添加参考文本"  title="添加引用或参考文本"><svg aria-hidden="true"><use href="#i-plus" /></svg><span>参考文本</span></button>
                 <button type="button" class="model-button" id="model-settings" aria-haspopup="dialog" title="模型与推理设置">
                   <span class="model-indicator"></span
                   ><span id="model-label">加载模型…</span
@@ -197,11 +180,13 @@
               </button></div>
             </div>
           </form>
+          <div class="study-actions" aria-label="研究建议">
+            <button type="button" data-arxiv aria-haspopup="dialog"><svg><use href="#i-book" /></svg>找 arXiv 论文</button>
+            <a href="/papers" id="study-history"><svg><use href="#i-paper" /></svg>学习记录</a>
+            <button type="button" data-prompt="结合正在学习的方法和项目代码，判断是否适用。先定位瓶颈，再给我看具体差异，用相同的测试比较修改前后，列出风险和未验证的部分。"><svg><use href="#i-lab" /></svg>改进项目</button>
+          </div>
           <div class="composer-footer">
-            <span id="scope-label">仅使用当前空间的上下文</span
-            ><span
-              ><kbd>Enter</kbd> 发送 <span class="footer-dot">·</span><kbd>Shift Enter</kbd> 换行</span
-            >
+            <span id="scope-label">仅使用当前空间的上下文</span>
           </div>
         </div>
       </main>
@@ -258,7 +243,7 @@
       <fieldset class="appearance-group settings-section"><legend>我的消息气泡</legend><div class="appearance-swatches" data-appearance-presets="bubble"></div><label class="appearance-custom"><input id="appearance-bubble" type="color" value="#f5f5f7" aria-label="自定义气泡颜色"><span>自选颜色</span><output data-appearance-value="bubble">默认</output></label></fieldset>
       <div class="appearance-preview" aria-label="配色预览"><span>预览一下</span><div class="appearance-sample-user">把想到的问题，都放在这里。</div><div class="appearance-sample-assistant">lolo 在呢，我们一起慢慢想。</div></div>
       <p class="settings-footnote">仅保存在当前浏览器，不影响其他设备。</p></section>
-      <section id="appearance-lolo" role="tabpanel" aria-labelledby="appearance-tab-lolo" hidden><div class="companion-profile"><img src="/lolo-avatar.png" alt=""><div><strong>给研究留一点陪伴</strong><span>拖动换位置，点击打开小菜单。</span></div></div>
+      <section id="appearance-lolo" role="tabpanel" aria-labelledby="appearance-tab-lolo" hidden><div class="companion-profile"><img loading="lazy" decoding="async" src="/lolo-avatar.png" alt=""><div><strong>给研究留一点陪伴</strong><span>拖动换位置，点击打开小菜单。</span></div></div>
       <label class="check-row" for="companion-visible"><span><strong>页面里的小 lolo</strong></span><input type="checkbox" id="companion-visible" checked></label>
       <div class="companion-settings">
         <label class="companion-size-label" for="companion-skin">今天穿什么</label>

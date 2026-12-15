@@ -13,6 +13,7 @@ function inlineText(node) {
   if(node.matches('br'))return '\n';
   if(node.matches('svg'))return '';
   const text=[...node.childNodes].map(inlineText).join('');
+  if(node.matches('mark'))return text.replace(/[^\n]+/g,line=>line.replace(/^(\s*)(\S(?:.*\S)?)(\s*)$/,'$1==$2==$3'));
   if(node.matches('strong,b') || node.style?.fontWeight==='bold' || Number(node.style?.fontWeight)>=600){
     return text.replace(/[^\n]+/g,line=>line.replace(/^(\s*)(\S(?:.*\S)?)(\s*)$/,'$1**$2**$3'));
   }

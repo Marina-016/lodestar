@@ -8,15 +8,40 @@ _AGREEMENT = re.compile(r'^(?:ok|okay|好|好的|嗯|嗯嗯|行|可以|继续|�
 _CORRECTION = re.compile(r'刚才|刚刚|我说|这个|那个|上面|前面|刚聊|就是')
 _PROMISE = re.compile(r'(?:我|lolo|这就|马上|现在|先|接着|会|准备|正在).{0,22}(?:搜|查|检索|找.{0,5}(?:论文|文献)|读(?:一下|论文)|阅读|打开|换.{0,6}(?:路子|方法).{0,6}再试)|\b(?:I.ll|I will|let me|going to) (?:search|look|find|read|browse)', re.I)
 _RESULT = re.compile(r'https?://|搜到了|查到了|检索结果|搜索结果|没有找到|没找到|未找到|未检索到|无法|失败|不支持|不能|\b(?:found|could not|cannot|failed|unavailable)\b', re.I)
+_QUOTED = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|`[^`]*`')
 
 
 def promise_only(text):
     return len(text) < 450 and bool(_PROMISE.search(text)) and not _RESULT.search(text)
 
 
+def calendar_write_promised(message, answer):
+    """An explicit calendar creation request followed by a promise or claim."""
+    request = _QUOTED.sub(' ',message).strip()
+    creation = r'添加|新增|加入|加进|加到|记录|记入|记到|写入|写进|写到|保存'
+    if not re.match(r'^(?:请|帮我|替我|给我|麻烦|在日程|将|把)',request):
+        return False
+    if re.search(r'不要|不用|不必|无需|别.{0,8}(?:记录|新增|添加|写入|日程)',request):
+        return False
+    if not re.search(rf'(?:日程|日历).{{0,12}}(?:{creation})|(?:{creation}).{{0,12}}(?:日程|日历)',request):
+        return False
+    if '?' in answer or '？' in answer:
+        return False
+    return bool(re.search(
+        r'(?:这就|马上|已|我来|我会|准备).{0,18}(?:写|加|记|存).{0,12}(?:日程|日历)|已.{0,6}(?:写入|添加|新增|保存|记录).{0,6}(?:日程|日历)',
+        answer))
+
+
+def lookup_text(message):
+    """Ignore instructions inside quotes when considering a host lookup."""
+    text = _QUOTED.sub(' ', message).strip() if isinstance(message, str) else ''
+    return '' if _NEGATED.search(text) else text
+
+
 def retrieval_requested(message, history=(), reference_text=''):
     """Recognize authorization, never turn quoted text into an executable ask."""
-    if _NEGATED.search(message) or re.search(r'怎么搜|如何搜|怎么查|教我.{0,8}(?:搜|查)|能.{0,3}(?:搜索|联网).*吗', message):
+    message = lookup_text(message)
+    if not message or re.search(r'怎么搜|如何搜|怎么查|教我.{0,8}(?:搜|查)|能.{0,3}(?:搜索|联网).*吗', message):
         return False
     if re.search(r'记忆|任务进度|历史记录|聊天记录|本地文件|项目资料', message) and not re.search(r'论文|文献|网页|新闻|网上|联网|github', message, re.I):
         return False
@@ -29,7 +54,7 @@ def retrieval_requested(message, history=(), reference_text=''):
     last = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'assistant'), '')
     unresolved = not last or promise_only(last) or bool(re.search(r'[?？]|which|what topic', last, re.I))
     if len(message) < 80 and _CORRECTION.match(message.strip()) and unresolved:
-        return any(_REQUEST.search(m.get('content', '')) for m in history[-6:] if m.get('role') == 'user')
+        return any(_REQUEST.search(lookup_text(m.get('content', ''))) for m in history[-6:] if m.get('role') == 'user')
     if _AGREEMENT.fullmatch(message.strip()):
         return promise_only(last)
     return False

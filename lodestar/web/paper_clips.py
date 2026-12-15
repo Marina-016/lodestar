@@ -80,6 +80,34 @@ def edit(conn,data):
     return get(conn,clip['id'])
 
 
+def record(ws,item,data):
+    from lodestar.web.paper_hub import EXCERPT_LIMIT
+
+    paper_id,message_id=data.get('id'),data.get('message_id')
+    selection,title,note=(data.get(key) for key in ('selection','title','note'))
+    if type(paper_id) is not int or not ws.conn.execute('SELECT 1 FROM library_papers WHERE id=?',(paper_id,)).fetchone():
+        raise ValueError('请先确认学习笔记对应的论文')
+    if type(message_id) is not int or not isinstance(selection,str) or not 1<=len(selection.strip())<=EXCERPT_LIMIT:
+        raise ValueError('请提供对话消息 ID 和对应的原文选段')
+    if not isinstance(title,str) or not 1<=len(title.strip())<=100 or not isinstance(note,str) or not 1<=len(note.strip())<=6000:
+        raise ValueError('请输入有效的学习笔记标题和正文')
+    source=ws.conn.execute("""SELECT content FROM messages WHERE id=? AND id>? AND conversation_id=?
+        AND role IN ('user','assistant') AND coalesce(kind,'') NOT IN ('superseded','cancelled','error')""",
+        (message_id,item['context_after'],item['conversation_id'])).fetchone()
+    selection=selection.strip()
+    if not source or selection not in source['content']:
+        raise ValueError('选段必须逐字来自当前对话中可用的原消息')
+    keys=(paper_id,item['id'],message_id,selection)
+    ws.conn.execute("""INSERT INTO paper_note_clips
+        (paper_id,item_id,message_id,selection,status,title,note,created_at) VALUES(?,?,?,?,'ready',?,?,?)
+        ON CONFLICT(paper_id,item_id,message_id,selection) DO UPDATE SET
+            status='ready',title=excluded.title,note=excluded.note,revision=paper_note_clips.revision+1
+        WHERE paper_note_clips.status='failed' AND paper_note_clips.note=''""",
+        (*keys,title.strip(),note.strip(),papers._now()))
+    clip=ws.conn.execute('SELECT * FROM paper_note_clips WHERE paper_id=? AND item_id=? AND message_id=? AND selection=?',keys).fetchone()
+    return dict(clip)
+
+
 def submit(app,ws,item,data):
     from lodestar.web import paper_hub
     from lodestar.web.memory import MemoryBusy

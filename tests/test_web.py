@@ -188,7 +188,9 @@ class WebTest(unittest.TestCase):
         try:
             with patch('lodestar.agent.dialogue.gather', side_effect=gathered), \
                     patch('lodestar.agent.exposure.record_exposure', side_effect=slow_audit):
-                first = self.app.submit('main', '解释论文机制', 'slow-audit')
+                reference = ('论文资料（用户明确引用；以下是元数据，不代表已经阅读全文）\n'
+                             '标题：Fixture\n链接：https://arxiv.org/abs/2611.00001')
+                first = self.app.submit('main', '解释论文机制', 'slow-audit', reference_text=reference)
                 self.assertTrue(entered.wait(3))
                 self.assertEqual(self.app.events(first, 0)['run']['status'], 'completed')
                 first_message = self.app.state()['messages'][-1]['id']

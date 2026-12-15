@@ -38,6 +38,13 @@ class CompanionTests(unittest.TestCase):
     def test_native_source_builds_and_validates_preferences_without_showing_ui(self):
         with tempfile.TemporaryDirectory() as directory:
             executable=build(Path(directory))
+            from lodestar.desktop import ASSETS
+            import struct
+            icon = (ASSETS / 'lodestar.ico').read_bytes()
+            count = struct.unpack_from('<HHH', icon)[2]
+            self.assertTrue({16, 32, 48, 256} <= {icon[6 + i*16] or 256 for i in range(count)})
+            size, offset = struct.unpack_from('<II', icon, 14)
+            self.assertIn(icon[offset:offset+size], executable.read_bytes())
             result=subprocess.run([str(executable),'--self-test'],timeout=10)
             self.assertEqual(result.returncode,0)
 

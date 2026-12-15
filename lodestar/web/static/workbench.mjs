@@ -1,12 +1,13 @@
 import {escape as esc,safeUrl} from './markdown.mjs';
 import {evidenceHTML} from './sources.mjs';
 import {paperList,stamp} from './library-views.mjs';
-import {initializeNavigation,showFormError,clearFormError,revealDetail} from './navigation.mjs';
+import {initializeNavigation,initializeMobileNavigation,showFormError,clearFormError,revealDetail} from './navigation.mjs';
+import { $, apiClient, pagination } from './ui.mjs';
 initializeNavigation();
-const $=s=>document.querySelector(s),token=$('meta[name="lodestar-token"]').content;
+initializeMobileNavigation();
 const params=new URLSearchParams(location.search);
 let projectId=Number(params.get('project'))||0,library,current=null,page=1,total=0,editing=null,epoch=0,detailEpoch=0,pending=false;
-async function api(path,data){const r=await fetch(path,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json','X-Lodestar-Token':token}:{},body:data?JSON.stringify(data):undefined});const v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成');return v;}
+const api = apiClient('操作未完成');
 function notice(text,error=false){
  $('#page-notice').textContent=text;$('#page-notice').hidden=!text;
  $('#page-notice').dataset.tone=error?'error':'info';
@@ -16,6 +17,9 @@ function emptyState(title,text,link=''){
  return `<div class="library-empty"><strong>${esc(title)}</strong>${esc(text)}${link}</div>`;
 }
 function syncProjectControls(){
+ const link=$('#research-project-link');
+ link.href=projectId?'/projects?project='+projectId:'/projects';
+ link.textContent=projectId?'打开当前项目':'管理项目';
  $('#entry-detail').hidden=!projectId;$('#entry-list').closest('.library-layout').classList.toggle('inbox-overview',!projectId);
  $('#add-paper').disabled=pending;
  for(const id of ['add-watch','check-watches']){$('#'+id).disabled=!projectId||pending;$('#'+id).hidden=!projectId;}
@@ -51,7 +55,8 @@ async function load(){
    $('#entry-list').innerHTML=result.papers.length ? paperList(result.papers,null,{links:true})
     : emptyState('还没有匹配的论文','列表显示有学习记录的论文。');
    $('#list-summary').textContent=total+' 篇有学习记录的论文';
-   $('#pagination').innerHTML=total>40?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/40)}</span><button class="subtle" data-page="${page+1}" ${page*40>=total?'disabled':''}>下一页</button>`:'';return;
+   $('#pagination').innerHTML = pagination(page, total, 40, {separator: '/'});
+   return;
   }
   result=await api('/api/research?project='+projectId+'&page='+page);if(version!==epoch)return;total=result.total;
   $('#entry-list').innerHTML=result.papers.map(p=>`<button class="library-row" data-paper="${p.id}"><strong>${esc(p.source.title||p.source.url)}</strong><span class="row-meta">${esc(stateLabel(p.state))} · ${p.reading?'有保存的'+(p.reading.read_depth==='full'?'正文片段':'阅读片段'):'未保存阅读证据'}</span></button>`).join('');
@@ -62,7 +67,7 @@ async function load(){
   if(!total)$('#entry-list').innerHTML=emptyState('这里还没有论文','点击「收藏论文」保存链接，或添加论文订阅，持续关注一个研究方向。');
   if(current)selectRow('data-paper',current.paper.id);
   const size=40;
-  $('#pagination').innerHTML=total>size?`<button class="subtle" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button><span>${page}/${Math.ceil(total/size)}</span><button class="subtle" data-page="${page+1}" ${page*size>=total?'disabled':''}>下一页</button>`:'';
+  $('#pagination').innerHTML = pagination(page, total, size, {separator: '/'});
  }catch(error){if(version===epoch){$('#list-summary').textContent='读取失败，请重试';notice(error.message,true);}}
  finally{if(version===epoch)$('#entry-list').removeAttribute('aria-busy');}
 }
@@ -103,13 +108,10 @@ $('#watch-form').onsubmit=e=>{e.preventDefault();mutate(async()=>{await api('/ap
 $('#plan-form').onsubmit=e=>{e.preventDefault();mutate(async()=>{await api('/api/plan-note',{project_id:projectId,paper_id:current.paper.id,note_id:editing?.id,revision:editing?.revision,title:$('#plan-name').value,hypothesis:$('#plan-hypothesis').value,protocol:$('#plan-protocol').value,observation:$('#plan-observation').value,decision:$('#plan-decision').value});$('#plan-dialog').close();await openPaper(current.paper.id);notice('验证记录已保存。');});};
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{if(!pending)$('#'+b.dataset.close).close();};
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
-function closeNav(restore=false){if(restore)$('#menu').focus();$('#sidebar').classList.remove('open');$('#nav-backdrop').hidden=true;$('#main').inert=false;$('#menu').setAttribute('aria-expanded','false');}
-$('#menu').onclick=()=>{if($('#sidebar').classList.contains('open'))return closeNav();$('#sidebar').classList.add('open');$('#nav-backdrop').hidden=false;$('#main').inert=true;$('#menu').setAttribute('aria-expanded','true');$('#sidebar a').focus();};$('#nav-backdrop').onclick=()=>closeNav(true);
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeNav(true);if(e.key==='Tab'&&$('#sidebar').classList.contains('open')){const links=[...$('#sidebar').querySelectorAll('a[href],button:not([disabled])')].filter(e=>e.getClientRects().length),first=links[0],last=links.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 $('#page-title').textContent=$('#page-name').textContent='研究收件箱';
 document.title='Lodestar · '+$('#page-name').textContent;
 clearDetail();syncProjectControls();
-$('#page-description').textContent='对话、学习记录和项目推荐里的论文，集中在这里。';
+$('#page-description').textContent='汇集对话、学习记录和项目推荐中的论文。选择项目后，可管理订阅、筛选候选并评估适用性。';
 $('#inbox-state').onchange=()=>{page=1;clearDetail();load();};
 $('#inbox-state').hidden=!!projectId;
 try{
@@ -119,7 +121,7 @@ try{
  syncProjectControls();
  const tasks=library.items.filter(i=>i.id!=='main'&&i.status!=='archived');
  $('#task-list').innerHTML=tasks.map(i=>`<a class="nav-item" href="/?item=${encodeURIComponent(i.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5ZM9 8h6M9 12h6M9 16h3"/></svg><span class="task-name">${esc(i.name)}</span></a>`).join('');
- $('#task-count').textContent=library.items.filter(t=>t.id!=='main').length;$('#tasks-empty').hidden=!!tasks.length;$('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'任务已归档，可在“查看全部”中找回。':'暂无研究任务';
+ $('#task-count').textContent=library.items.filter(t=>t.id!=='main').length;$('#tasks-empty').hidden=!!tasks.length;$('#tasks-empty').textContent=library.items.some(t=>t.id!=='main')?'已归档任务可在「查看全部」中找回':'暂无研究任务';
  await load();
 }catch(error){notice(error.message,true);}
 
@@ -133,7 +135,3 @@ async function loadBackground(){
 }
 $('#notifications').onclick=async e=>{const b=e.target.closest('[data-notification]');if(b){try{await api('/api/notification-read',{id:Number(b.dataset.notification)});await loadBackground();}catch(error){notice(error.message,true);}}};
 await loadBackground();
-
-
-
-window.addEventListener('resize',()=>{if(innerWidth>760)closeNav();});

@@ -1,5 +1,6 @@
+import { arxivURL, initializeArxiv, studyDraft } from './arxiv-picker.mjs';
 import { actionHTML } from './actions.mjs';
-import { initializeAgenda } from './agenda.mjs';
+import { agendaHref, initializeAgendaWidget } from './agenda.mjs';
 import { initializeOrderedLists } from './composer.mjs';
 import { initializeDrafts } from './drafts.mjs';
 import { takeEngineeringReference } from './engineering-handoff.mjs';
@@ -9,7 +10,7 @@ import { quoteMarkdown } from "./quote.mjs";
 import { beginsNewChat, initializeChatBoundaryPreview } from "./timeline.mjs";
 import { visibleAnswer } from "./followups.mjs";
 import { streamDisplay, scrollFollower, patchStream } from "./stream.mjs";
-import { initializeNavigation, initializeChatWidth, initializeAppearance, showFormError, clearFormError } from "./navigation.mjs";
+import { initializeNavigation, initializeMobileNavigation, trapFocus, initializeChatWidth, initializeAppearance, showFormError, clearFormError } from "./navigation.mjs";
 import { initializeCompanion } from "./companion.mjs";
 import { mountDiagrams } from "./diagrams.mjs";
 import { impactReference } from "./impact.mjs";
@@ -17,17 +18,19 @@ import { waitingHTML, updateWaiting, answerBody, canContinue } from "./response-
 import { initializeLocalWork } from "./local-work.mjs";
 import { initializeTermHelp } from "./term-help.mjs";
 import { initializePaperExcerpts } from './paper-excerpts.mjs';
-import { $, icon } from './ui.mjs';
+import { $, apiClient, icon } from './ui.mjs';
 import { initializeModelSettings } from './model-settings.mjs';
 import { initializeContextPanel } from './context-panel.mjs';
-import { assistantHTML, newChatDivider, userMessage, notebookReceipt } from './message-view.mjs';
+import { assistantHTML, newChatDivider, userMessage, notebookReceipt, replyBody } from './message-view.mjs';
 initializeNavigation();
 initializeChatWidth();
 initializeAppearance();
 const companion = initializeCompanion({notify:toast});
 let activeStream=null, stoppingRunId=null, followupWatch=null, notebookTimer=null;
 let followScroll=null, streamViewport=null, viewportFrame=null;
-const token = $('meta[name="lodestar-token"]').content;
+const api = apiClient('请求未完成');
+const closeNavigation = initializeMobileNavigation({initialFocus: '#home', keyboard: false});
+const reloadPage = $('#reload-page');
 let submitting = false;
 let state = null,
   itemId = "main",
@@ -48,8 +51,18 @@ const initialQuery = new URLSearchParams(location.search);
 itemId = initialQuery.get('item') || itemId;
 let requestedPaperId = Number(initialQuery.get('paper')) || null;
 let requestedMessageId = Number(initialQuery.get('message')) || null;
-const agenda=initializeAgenda({api,notify:toast,getItemId:()=>itemId,closeNavigation,onContext:packet=>{if(state)state.agenda=packet;}});
+const agenda=initializeAgendaWidget({api,notify:toast,getItemId:()=>itemId,onContext:packet=>{if(state)state.agenda=packet;}});
 const localWork=initializeLocalWork({api,getContext:()=>({itemId,active:!!activeRun||!!state?.run&&["queued","running","cancelling"].includes(state.run.status)}),notify:toast});
+function choosePaper(url) {
+  const prompt = $('#prompt');
+  if (!state || prompt.disabled) return toast('当前对话无法编辑，请切换到进行中的任务');
+  prompt.value = studyDraft(prompt.value, url);
+  prompt.dispatchEvent(new Event('input'));
+  drafts.save();
+  prompt.focus();
+  toast('已加入草稿，发送后开始精读');
+}
+initializeArxiv({api, current:()=>itemId, choose:choosePaper});
 const recordExcerpt=initializePaperExcerpts({api,notify:toast});
 const termHelp=initializeTermHelp({api,getContext:()=>({itemId,messages:state?.messages||[],configuration:state?.configuration,activeRun}),quote:insertQuote,record:recordExcerpt});
 const chatBoundary = initializeChatBoundaryPreview({element:$('#new-chat-preview'),
@@ -69,6 +82,8 @@ const contextPanel = initializeContextPanel({api, getState:()=>state, getItemId:
     state.messages = state.messages.map(message=>full.get(String(message.id))||message);
   }});
 const labels = {
+  optimize_code:'正在核对候选改动',
+  await_code_review:'等待你审阅代码差异',
   await_command_approval:"等待你确认命令",
   workspace_info:"正在查看工作目录",
   list_directory:"正在浏览文件",
@@ -106,6 +121,11 @@ const drafts = initializeDrafts({prompt: $('#prompt'), reference: $('#reference-
   resizePrompt();
   syncReferenceInput();
 }});
+reloadPage?.addEventListener('click', event => {
+  if (submitting) {event.preventDefault();return;}
+  drafts.save();
+  setStatus('正在刷新当前对话…',true);
+});
 function projectOptions(value) {
   return '<option value="">未绑定项目</option>' + state.projects.map((p) => `<option value="${p.id}" ${p.id === value ? "selected" : ""}>${esc(p.name)}</option>`).join("");
 }
@@ -115,18 +135,6 @@ function taskStatus(t) {
     try { return labels[JSON.parse(t.progress)] || "运行中"; } catch {}
   }
   return runLabels[t.run_status] || "待开始";
-}
-async function api(path, body) {
-  const response = await fetch(path, {
-    headers: body
-      ? { "Content-Type": "application/json", "X-Lodestar-Token": token }
-      : {},
-    method: body ? "POST" : "GET",
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "请求未完成");
-  return data;
 }
 function toast(message,action) {
   const notice=$("#toast");
@@ -189,9 +197,11 @@ function controls() {
   const inactive=!state||state.item.status!=='active',paused=state&&!state.enabled&&state.mode!=='mock';
   const queued=['pending','starting'].includes(state?.followup?.status),stopping=activeRun?.status==='cancelling';
   const typed=!!$('#prompt').value.trim();
-  $('#send').disabled=submitting||inactive||paused||state?.model_selection?.current_blocked||!typed||queued||stopping;
+  reloadPage?.setAttribute('aria-disabled',String(submitting));
+  const finishing=activeRun && !['queued','running','cancelling'].includes(activeRun.status);
+  $('#send').disabled=submitting||inactive||paused||state?.model_selection?.current_blocked||!typed||queued||stopping||finishing;
   $('#prompt').disabled=inactive;$('#thinking').disabled=!state;$('#model-settings').disabled=!state;
-  $('#stop').hidden=!activeRun&&!queued;$('#stop').disabled=submitting||(stopping&&!queued);
+  $('#stop').hidden=(!activeRun||finishing)&&!queued;$('#stop').disabled=submitting||(stopping&&!queued);
   $('#send').classList.toggle('is-busy',submitting);
   $('#send use').setAttribute('href','#i-arrow');
   $('#send').setAttribute('aria-label',activeRun?'补充并重新回答':'发送问题');
@@ -200,7 +210,7 @@ function controls() {
   $('#send .send-label').hidden=!activeRun&&!queued;
   $('#send .send-label').textContent=queued?'补充已收到':stopping?'正在停止':'补充并重新回答';
   $('#send').title=queued?'补充已收到':activeRun?'停止当前回答，按补充要求接着回答':typed?'发送问题':'输入问题';
-  $('#prompt').placeholder=activeRun?'可以补充要求，或纠正刚才的问题…':'从一个问题开始…';
+  $('#prompt').placeholder=activeRun?'可以补充要求，或纠正刚才的问题…':'粘贴 arXiv 链接、编号，或直接提问…';
 }
 function queuedMessage() {
   if(['error','interrupted'].includes(state?.followup?.status))return `<article class="message message-user queued-message"><div class="user-bubble">${esc(state.followup.message)}</div><small>${esc(state.followup.error)} <button type="button" class="subtle" data-followup-retry>重新填写</button></small></article>`;
@@ -277,6 +287,7 @@ async function addRequestedPaperReference() {
   if (!paperId) return;
   try {
     const value = await api('/api/paper-library?id=' + encodeURIComponent(paperId));
+    if(!state || (initialQuery.get('item') && initialQuery.get('item')!==itemId))return;
     const paper = value.paper;
     if (!paper?.title || !paper?.canonical_url) throw new Error('论文资料不完整');
     const metadata = [
@@ -344,11 +355,12 @@ function renderMessages() {
   $("#messages").hidden = !state.messages.length;
   mountDiagrams($("#messages"));
   watchNotebook();
+  $('#study-history').href = '/papers?item=' + encodeURIComponent(itemId);
   $("#welcome h1").textContent =
-    itemId === "main" ? "今天，想研究什么？" : state.item.name;
+    itemId === "main" ? "今天想研究什么？" : state.item.name;
   $("#welcome>p").innerHTML =
     itemId === "main"
-      ? "发现值得读的论文，理解新方法，<br class=\"mobile-break\">把想法带到正在做的项目中。"
+      ? "和 lolo 一起读论文，把新方法用到项目里。"
       : "从第一个问题开始，围绕这个课题积累资料、讨论和记忆。";
 }
 function assistant(text, error = false, id = 'draft', receipts, message = {}) {
@@ -359,6 +371,7 @@ function assistant(text, error = false, id = 'draft', receipts, message = {}) {
 function render() {
   $('#memory').href='/memory?item='+encodeURIComponent(itemId);
   $('#projects').href='/projects?item='+encodeURIComponent(itemId);
+  $('#agenda-open').href=agendaHref({item:itemId});
   $("#space-name").textContent = state.item.name;
   $("#space-subtitle").textContent =
     itemId === "main" ? "持续研究" : "任务";
@@ -395,8 +408,7 @@ function renderTasks() {
         `<button class="nav-item ${t.id === itemId ? "active" : ""} ${t.status === "completed" ? "task-completed" : ""}" data-item="${esc(t.id)}" aria-current="${t.id === itemId ? "page" : "false"}">${icon("task")}<span class="task-name">${esc(t.name)}<small class="task-state">${esc(taskStatus(t))}</small></span></button>`,
     )
     .join("");
-  $("#tasks-empty").hidden = tasks.some((t) => showArchived || t.status !== "archived");
-  $("#tasks-empty").textContent=tasks.length?"任务已归档，可展开下方列表找回。":"暂无研究任务";
+  $("#tasks-empty").hidden = tasks.length > 0;
   $("#archived-toggle").setAttribute("aria-expanded",String(showArchived));
   $("#archived-toggle").setAttribute("aria-controls","task-list");
   $("#archived-toggle").hidden = !tasks.some((t) => t.status === "archived");
@@ -408,27 +420,34 @@ async function load(id = itemId) {
   const epoch = ++generation;
   activeRun = null;
   submitting = false;
-  setStatus("");
+  setStatus(state ? '' : '正在加载对话…');
+  let stateReceived=false;
   try {
     let data = await api("/api/state?item=" + encodeURIComponent(id));
     if (epoch !== generation) return;
+    stateReceived=true;
     if (defaultModel(data)) {
-      const selected = await api('/api/model-default', {item:id});
-      if (epoch !== generation) return;
-      if (selected.changed) {
-        data = await api('/api/state?item=' + encodeURIComponent(id));
+      try {
+        const selected = await api('/api/model-default', {item:id});
         if (epoch !== generation) return;
-      }
+        if (selected.changed) data = await api('/api/state?item=' + encodeURIComponent(id));
+      } catch {} // A model selection failure does not invalidate the loaded conversation.
     }
+    if (epoch !== generation) return;
     state = data;
     contextPanel.invalidate();
     itemId = id;
     drafts.activate(id);
+    const url=new URL(location.href);
+    if (url.searchParams.get('item')!==itemId) {
+      url.searchParams.set('item',itemId);
+      history.replaceState(history.state,'',url);
+    }
     try {
       localStorage.setItem("lodestar-item", id);
     } catch {}
+    setStatus('');
     render();
-    if(initialQuery.has('agenda')){initialQuery.delete('agenda');void agenda.open();}
     closeNavigation();
     watchFollowup();
     scrollBottom(true);
@@ -446,8 +465,9 @@ async function load(id = itemId) {
       setStatus('当前模型不可用 · 点击模型名称选择其他模型');
   } catch (error) {
     if (epoch !== generation) return;
-    if (id !== "main") return load("main");
+    if (!stateReceived && id !== 'main' && error.status===404) return load('main');
     setStatus("暂时无法打开对话，请刷新重试。");
+    controls();
   }
 }
 function startPoll(run) {
@@ -463,18 +483,58 @@ function startPoll(run) {
   const continuing = state.messages.find(m=>Number(m.id)===Number(run.continue_message_id));
   const previousText = continuing ? answerBody(continuing) : '';
   const streamRoot = () => $(`[data-message="${continuing ? continuing.id : 'draft'}"]`);
+  let completedLayout;
+  let thinkingRevision = 0;
+  let thinkingContent, thinkingScroll;
+  const thinkingDisplay = streamDisplay(value => {
+    if (epoch !== generation || !thinkingContent) { hideThinking(); return; }
+    thinkingContent.textContent=value;
+    thinkingContent.hidden=!value;
+    thinkingScroll.follow();
+  });
+  function hideThinking() {
+    thinkingDisplay.stop();
+    releaseThinkingContent();
+  }
+  function releaseThinkingContent() {
+    if (thinkingContent) {
+      thinkingContent.removeEventListener('keydown',thinkingScroll.key);
+      thinkingContent.textContent='';
+      thinkingContent.hidden=true;
+    }
+    thinkingScroll?.destroy();
+    thinkingScroll=thinkingContent=null;
+  }
+  function updateThinking(value) {
+    const content = streamRoot()?.querySelector('.wait-thinking');
+    if (!content || !value?.text) return;
+    thinkingRevision = value.revision;
+    if (content!==thinkingContent) {
+      releaseThinkingContent();
+      thinkingContent=content;
+      thinkingScroll=scrollFollower(content,{smooth:!matchMedia('(prefers-reduced-motion: reduce)').matches});
+      content.addEventListener('keydown',thinkingScroll.key);
+    }
+    thinkingDisplay.update(value.text.replace(/\r\n?/g,'\n').replace(/\n(?:[ \t]*\n)+/g,'\n'));
+  }
   const display = streamDisplay((value) => {
     if (epoch !== generation) { stopDisplay(); return; }
     if (composingPrompt) return;
     const el = streamRoot()?.querySelector('.answer');
     if (!el) return;
-    patchStream(el,markdown(previousText + value));
+    const body=replyBody(previousText + value,{streaming:true});
+    if (!body) return;
+    const layout = completedLayout ?? (body.layout || (el.classList.contains('answer-reading') ? 'answer-reading' : ''));
+    el.classList.toggle('answer-reading', layout === 'answer-reading');
+    el.classList.toggle('answer-bubble', layout === 'answer-bubble');
+    patchStream(el,body.html);
     scrollBottom();
     if(!followScroll.following) syncStreamViewport();
-  },{interval:()=>followScroll.following ? 48 : 120});
+  },{interval:()=>followScroll.following ? 28 : 45});
   streamViewport={display,root:streamRoot};
   function stopDisplay() {
     display.stop();
+    hideThinking();
     if(streamViewport?.display===display) streamViewport=null;
   }
   activeStream=display;
@@ -486,7 +546,8 @@ function startPoll(run) {
   },1000);
   if (continuing) {
     const root=streamRoot();
-    root.querySelector('.answer').innerHTML=markdown(previousText)+waitingHTML();
+    const answer=root.querySelector('.answer');
+    answer.innerHTML=markdown(previousText)+waitingHTML();
     root.querySelector('.message-actions')?.remove();
     root.querySelector('.next-steps')?.remove();
   } else $("#messages").insertAdjacentHTML(
@@ -499,7 +560,7 @@ function startPoll(run) {
     if (epoch !== generation) { stopDisplay(); clearInterval(waitTimer); return; }
     try {
       const data = await api(
-        `/api/events?run=${encodeURIComponent(run.id)}&after=${after}`,
+        `/api/events?run=${encodeURIComponent(run.id)}&after=${after}&thinking=${thinkingRevision}`,
       );
       if (epoch !== generation) { stopDisplay(); return; }
       activeRun = data.run;
@@ -517,24 +578,42 @@ function startPoll(run) {
           if (el) el.innerHTML = actionHTML(receipts, { pending: true });
         } else if (event.kind === "progress") {
           waitPhase=event.data;
+          if(['await_code_review','await_command_approval'].includes(waitPhase))void localWork.refresh({force:true});
           updateWaiting(streamRoot(),waitPhase,(Date.now()-waitStarted)/1000);
           if(stoppingRunId!==run.id) setStatus((labels[event.data] || "lolo 正在准备资料") + "…", true);
         }
       }
-      if(stoppingRunId!==run.id) display.update(visibleAnswer(text));
+      const visible=visibleAnswer(text);
+      const running=['queued','running','cancelling'].includes(data.run.status);
+      if (visible.trim() || !running || activeRun.status==='cancelling') hideThinking();
+      else updateThinking(data.thinking);
       if (activeRun.status === "cancelling") setStatus("收到，lolo 正在停下…", true);
       if (!composingPrompt) scrollBottom();
-      if (["queued", "running", "cancelling"].includes(data.run.status)) {
-        setTimeout(tick, 120);
+      if (running) {
+        if(stoppingRunId!==run.id) display.update(visible);
+        const approval=['await_command_approval','await_code_review'].includes(waitPhase);
+        setTimeout(tick, document.hidden ? 900 : approval ? 420 : data.events.length ? 110 : 220);
         return;
       }
-      stopDisplay();
       clearInterval(waitTimer);
       if(stoppingRunId===run.id) stoppingRunId=null;
       const result = JSON.parse(data.run.result || "{}");
-      const response = await api(
-        "/api/state?item=" + encodeURIComponent(itemId),
-      );
+      let drain;
+      if (data.run.status==='completed' && !composingPrompt) {
+        const finalText=visibleAnswer(result.answer || (previousText+visible));
+        if (!document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches && finalText.startsWith(previousText)) {
+          completedLayout = replyBody(finalText).layout;
+          display.update(finalText.slice(previousText.length));
+          const release=()=>{if(document.hidden)display.pause();};
+          document.addEventListener('visibilitychange',release);
+          drain=display.drain().finally(()=>document.removeEventListener('visibilitychange',release));
+        }
+      }
+      const [response] = await Promise.all([
+        api("/api/state?item=" + encodeURIComponent(itemId)),
+        drain,
+      ]);
+      stopDisplay();
       if (epoch !== generation) return;
       const follow = followScroll.following;
       const reading = follow ? null : readingPosition();
@@ -560,8 +639,8 @@ function startPoll(run) {
           "beforeend",
           assistant(
             result.answer,
-            JSON.parse(run.config),
             data.run.status === "error",
+            "draft", result.action_receipts || receipts,
           ),
         );
       setStatus(
@@ -588,16 +667,18 @@ function startPoll(run) {
 $('#stop').onclick=stopCurrent;
 $("#composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const message = $("#prompt").value.trim();
+  const typed = $("#prompt").value.trim();
+  const paper = arxivURL(typed);
+  const message = paper ? studyDraft('', paper) : typed;
   const reference = referenceText();
-  if (!message || submitting || !state || composingPrompt || activeRun?.status==='cancelling' || ['pending','starting'].includes(state.followup?.status)) return;
+  if (!message || submitting || !state || composingPrompt || (activeRun && !['queued','running'].includes(activeRun.status))
+      || ['pending','starting'].includes(state.followup?.status)) return;
   const id = itemId,
     epoch = generation;
   const interrupted=activeRun?.id;
   const submittedDraft = drafts.capture();
   submitting = true;
-  chatBoundary.update();
-  $("#send").disabled = true;
+  controls();
   setStatus("把问题交给 lolo…", true);
   try {
     const request = await api(interrupted?"/api/interrupt":"/api/send", {
@@ -629,27 +710,31 @@ $("#composer").addEventListener("submit", async (event) => {
     if(!showFormError(error.message)) toast(error.message);
   }
 });
-async function retryAnswer(messageId) {
+async function resumeAnswer(messageId, continuing = false) {
   if (!state || busy()) {
-    toast("当前回答尚未结束，请稍后再重新生成");
+    if (!continuing) toast("当前回答尚未结束，请稍后再重新生成");
     return;
   }
-  const id = itemId;
   const epoch = generation;
   submitting = true;
-  setStatus("换个思路，lolo 重新写一版…", true);
+  if (!continuing) setStatus("换个思路，lolo 重新写一版…", true);
   renderMessages();
+  controls();
   try {
-    const request = await api("/api/retry", {
-      item: id,
+    const request = await api(continuing ? '/api/continue' : '/api/retry', {
+      item: itemId,
       message_id: Number(messageId),
       key: crypto.randomUUID(),
     });
     if (epoch !== generation) return;
     submitting = false;
-    state.messages=state.messages.filter(message=>String(message.id)!==String(messageId));
-    contextPanel.invalidate(); renderMessages();
-    startPoll({ id: request.id, status: "queued", config: JSON.stringify(state.configuration) });
+    if (!continuing) {
+      state.messages = state.messages.filter(message => String(message.id) !== String(messageId));
+      contextPanel.invalidate();
+      renderMessages();
+    }
+    startPoll({id: request.id, status: 'queued', config: JSON.stringify(state.configuration),
+      ...(continuing ? {continue_message_id: Number(messageId)} : {})});
   } catch (error) {
     if (epoch !== generation) return;
     submitting = false;
@@ -657,21 +742,6 @@ async function retryAnswer(messageId) {
     renderMessages();
     controls();
     if(!showFormError(error.message)) toast(error.message);
-  }
-}
-async function continueAnswer(messageId) {
-  if (!state || busy()) return;
-  const epoch=generation;
-  submitting=true;
-  renderMessages(); controls();
-  try {
-    const request=await api('/api/continue',{item:itemId,message_id:Number(messageId),key:crypto.randomUUID()});
-    if(epoch!==generation) return;
-    submitting=false;
-    startPoll({id:request.id,status:'queued',config:JSON.stringify(state.configuration),continue_message_id:Number(messageId)});
-  } catch(error) {
-    if(epoch!==generation) return;
-    submitting=false;renderMessages();controls();setStatus(error.message);if(!showFormError(error.message)) toast(error.message);
   }
 }
 function requestDeleteMessage(message) {
@@ -848,10 +918,10 @@ $("#messages").onclick = async (e) => {
     return;
   }
   if (b.classList.contains("retry-answer")) {
-    await retryAnswer(b.dataset.id);
+    await resumeAnswer(b.dataset.id);
     return;
   }
-  if (b.classList.contains('continue-answer')) {await continueAnswer(b.dataset.id);return;}
+  if (b.classList.contains('continue-answer')) {await resumeAnswer(b.dataset.id, true);return;}
   if (b.dataset.receiptItem) return load(b.dataset.receiptItem);
   if (b.dataset.receiptMemory) {
     contextPanel.openMemory(b.dataset.receiptMemory);
@@ -899,32 +969,12 @@ function insertQuote(text) {
   termHelp.clear();
   toast("已加入上方参考文本");
 }
-function closeNavigation(restoreFocus = false) {
-  $("#sidebar").classList.remove("open");
-  $("#nav-backdrop").hidden = true;
-  $("#menu").setAttribute("aria-expanded", "false");
-  $("#main").inert = false;
-  if (restoreFocus) $("#menu").focus();
-}
-$("#menu").onclick = () => {
-  const open = !$("#sidebar").classList.contains("open");
-  if (!open) return closeNavigation(true);
-  $("#sidebar").classList.add("open");
-  $("#nav-backdrop").hidden = false;
-  $("#menu").setAttribute("aria-expanded", "true");
-  $("#main").inert = true;
-  $("#home").focus();
-};
-$("#nav-backdrop").onclick = () => closeNavigation(true);
 followScroll=scrollFollower($('#scroll-area'),{onChange:()=>{updateLatest();syncStreamViewport();}});
 $('#chat-width').addEventListener('change',()=>{followScroll.follow();syncStreamViewport();});
 document.addEventListener('keydown',event=>followScroll.key(event),{capture:true});
 new ResizeObserver(()=>{followScroll.follow();syncStreamViewport();}).observe($('#scroll-area'));
 $("#scroll-latest").onclick = () => scrollBottom(true);
-window.addEventListener("resize", () => {
-  if (window.innerWidth > 760) closeNavigation();
-  updateLatest();
-});
+window.addEventListener("resize", updateLatest);
 $("#home-shortcut").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ 1" : "Ctrl 1";
 for (const button of document.querySelectorAll("[data-close]"))
   button.onclick = () => {
@@ -941,13 +991,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Tab") {
     const scope = contextPanel.kind ? $("#drawer") : $("#sidebar").classList.contains("open") ? $("#sidebar") : null;
-    if (scope) {
-      const focusable = [...scope.querySelectorAll('button, summary, a[href], input, select, textarea, [tabindex="0"]')]
-        .filter((el) => !el.disabled && el.getClientRects().length);
-      const first = focusable[0], last = focusable.at(-1);
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-    }
+    trapFocus(e, scope);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === "1") {
     e.preventDefault();
@@ -1010,6 +1054,34 @@ for(const dialog of document.querySelectorAll('dialog')) {
 }
 await load();
 await addRequestedPaperReference();
+if (initialQuery.has('study') && state && itemId===initialQuery.get('item')) {
+  const url = new URL(location.href);
+  const paper = arxivURL(initialQuery.get('study'));
+  url.searchParams.delete('study');
+  history.replaceState(history.state,'',url);
+  if(paper) choosePaper(paper);
+}
+if(initialQuery.has('method') && state){
+  try{
+    const packet=JSON.parse(sessionStorage.getItem('lodestar-method')||'null');
+    if(!packet||packet.key!==initialQuery.get('method')||packet.item!==itemId||
+      !Number.isFinite(packet.created)||Math.abs(Date.now()-packet.created)>1800000){
+      toast('引用已过期或对话已切换，请从论文笔记重新选择');
+    }else if(appendReference(packet.reference)){
+      if(!$('#prompt').value.trim()){
+        $('#prompt').value='对照这条笔记和项目代码，判断方法是否适用。适用时请给出可审阅的改动，并用项目测试对比修改前后。说明证据、代价和未验证的假设。';
+        $('#prompt').dispatchEvent(new Event('input'));
+      }
+      drafts.save();
+      sessionStorage.removeItem('lodestar-method');
+      const url=new URL(location.href);
+      url.searchParams.delete('method');
+      history.replaceState(null,'',url);
+      $('#prompt').focus();
+      toast('笔记和已有摘录已加入参考文本，确认后发送');
+    }
+  }catch{toast('无法读取笔记引用，请检查浏览器存储设置');}
+}
 if(initialQuery.has('engineering') && state) {
   try {
     const reference=takeEngineeringReference(sessionStorage,initialQuery.get('engineering'),$('#reference-text').value);

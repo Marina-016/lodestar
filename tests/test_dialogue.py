@@ -85,6 +85,129 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual([item['prompt'] for item in result['suggested_prompts']],
                          ['请比较两种实现的代价。', '请给我一个最小验证步骤。'])
 
+    def test_paper_layout_guidance_reaches_native_and_reserved_answers(self):
+        question = '详细讲解这篇论文。'
+        self.llm.dialogue_step.side_effect = [
+            calls({'action': 'search_papers', 'query': 'agent evaluation'}),
+            answer('# 论文讲解\n\n## 方法\n\n正文')]
+        with patch('lodestar.tools.registry.call_tool', return_value={'sources': []}):
+            result = self.run_dialogue(context={'message': question, 'papers': []}, max_calls=1)
+        self.assertEqual(result['grounding']['completion_mode'], 'reserved_answer')
+        self.assertEqual(result['answer'], '# 论文讲解\n\n## 方法\n\n正文')
+        self.assertEqual(self.llm.dialogue_step.call_count, 2)
+        for step in self.llm.dialogue_step.call_args_list:
+            system = step.args[0]
+            self.assertIn('\n# 论文名称及其核心问题', system)
+            self.assertIn('\n## 方法如何运作', system)
+            self.assertIn('```mermaid\nflowchart TD', system)
+            request = next(message['content'] for message in step.args[1]
+                           if isinstance(message['content'], str)
+                           and message['content'].endswith('User request:\n' + question))
+            self.assertIn('用实际的 ```mermaid 代码块', request)
+
+    def test_measurement_comparison_calculates_deltas_and_reaches_reserved_answer(self):
+        from decimal import Decimal
+
+        measurements = [
+            {'metric': 'CoLA', 'kind': 'score', 'baseline': 56.3, 'candidate': 51.3},
+            {'metric': 'RTE', 'kind': 'score', 'baseline': 69.3, 'candidate': 59.9},
+            {'metric': '参数量（M）', 'kind': 'quantity', 'baseline': 110, 'candidate': 66},
+            {'metric': '耗时（秒）', 'kind': 'duration', 'baseline': 668, 'candidate': 410},
+            {'metric': '零基线', 'kind': 'quantity', 'baseline': 0, 'candidate': 1},
+        ]
+        self.llm.dialogue_step.side_effect = [calls({'action': 'compare_measurements',
+            'baseline_model': 'BERT-base', 'candidate_model': 'DistilBERT', 'measurements': measurements}),
+            answer('RTE 掉了 9.4 分，这是三者差距最大的单项。参数减少了40%。\n\n'
+                   '综上，DistilBERT 用 40% 的参数和 38.6% 的推理时间。')]
+        streamed = []
+        result = self.run_dialogue(max_calls=1, execution_policy={'external_retrieval': 'blocked'}, context={
+            'message': '对比两种模型的掉分、参数量和耗时。', 'papers': [],
+            'reference_text': 'BERT-base: 56.3, 69.3, 110M, 668 秒。DistilBERT: 51.3, 59.9, 66M, 410 秒。'},
+            on_text=streamed.append)
+        self.assertEqual(result['grounding']['completion_mode'], 'reserved_answer')
+        self.assertEqual(result['answer'], 'RTE 掉了 9.4 分，这是所列任务中 DistilBERT 相比 BERT-base 掉分最多的一项。参数减少了40%。\n\n'
+                         '综上，DistilBERT 用 60% 的参数和 61.4% 的推理时间。')
+        self.assertEqual(streamed, [result['answer']])
+        measurement_step = self.llm.dialogue_step.call_args_list[0]
+        self.assertEqual([tool['name'] for tool in measurement_step.args[2]], ['compare_measurements'])
+        self.assertEqual(measurement_step.kwargs['tool_choice'], 'required')
+        self.assertIsNone(measurement_step.kwargs['on_text'])
+        operation, = result['dialogue_events']
+        self.assertTrue(operation['executed'])
+        comparison = operation['result']
+        self.assertEqual(comparison['largest_score_drop'], {'points': '9.4', 'metrics': ['RTE']})
+        _, _, size, duration, zero_baseline = comparison['measurements']
+        self.assertEqual(Decimal(size['reduction_percent']), 40)
+        self.assertEqual(Decimal(size['relative_to_baseline_percent']), 60)
+        self.assertAlmostEqual(float(duration['reduction_percent']), 38.62275449, places=6)
+        self.assertAlmostEqual(float(duration['speedup_factor']), 1.62926829, places=7)
+        self.assertNotIn('reduction_percent', zero_baseline)
+        final_message = self.llm.dialogue_step.call_args.args[1][-1]['content']
+        self.assertIn(json.dumps(comparison, ensure_ascii=False), final_message)
+        self.assertIn('relative_to_baseline_percent 是剩余比例', self.llm.dialogue_step.call_args.args[0])
+
+        from lodestar.agent.metric_comparison import compare_measurements, reconcile_measurement_prose
+        elmo = compare_measurements({'baseline_model': 'BERT-base', 'candidate_model': 'ELMo', 'measurements': [
+            {'metric': '参数量（M）', 'kind': 'quantity', 'baseline': 110, 'candidate': 180}]})
+        events = [operation, {'action': 'compare_measurements', 'result': elmo, 'executed': True}]
+        self.assertEqual(reconcile_measurement_prose('DistilBERT 用 40% 的参数；ELMo 用 40% 的参数。', events),
+                         'DistilBERT 用 60% 的参数；ELMo 用 40% 的参数。')
+
+    def test_rate_comparison_checks_every_pair_and_rejects_reversed_prose(self):
+        from lodestar.agent.rate_comparison import compare_rate_groups, include_requested_axes, render_rate_answer
+
+        groups = [
+            {'setting': '10-crop', 'metrics': ['Top-1 错误率', 'Top-5 错误率'], 'focus': [[1, 2], [3, 2]],
+             'rows': [{'name': 'ResNet-34 B', 'values': ['24.52%', '7.46']},
+                      {'name': 'ResNet-34 C', 'values': ['24.19', '7.40']},
+                      {'name': 'PReLU-net', 'values': ['24.27', '7.38']}]},
+            {'setting': '多尺度', 'metrics': ['Top-1 错误率', 'Top-5 错误率'], 'focus': [[1, 2]],
+             'rows': [{'name': 'ResNet-34 B', 'values': ['21.84', '5.71']},
+                      {'name': 'ResNet-34 C', 'values': ['21.53', '5.60']}]},
+        ]
+        report = compare_rate_groups({'groups': groups})
+        crop, multiscale = report['rate_groups']
+        self.assertEqual(crop['deltas_pp']['2:3'], ['0.08', '-0.02'])
+        self.assertEqual(multiscale['deltas_pp']['1:2'], ['-0.31', '-0.11'])
+        correct = '# 实验对照\n\n[[rate:1]]\n\n[[rate:1:1:2]]。\n\n[[rate:1:3:2:r]]。\n\n[[rate:2:1:2]]。'
+        cleaned = render_rate_answer(correct + '\nPReLU-net 两项都更好。', report)
+        self.assertIsNotNone(cleaned)
+        self.assertNotIn('两项都更好', cleaned)
+        self.assertIsNone(render_rate_answer(correct.replace('[[rate:1:3:2:r]]', 'Top-5 改善 0.02%'), report))
+        streamed = []
+        self.llm.dialogue_step.side_effect = [calls({'action': 'compare_rate_groups', 'groups': groups}),
+            answer('C 的 Top-5 低 0.02%。'), answer(correct)]
+        result = self.run_dialogue(context={'message': '比较错误率和消融结果。', 'papers': [],
+            'reference_text': '10-crop: 24.52 7.46 24.19 7.40 24.27 7.38。多尺度: 21.84 5.71 21.53 5.60。'},
+            execution_policy={'external_retrieval': 'blocked'}, on_text=streamed.append)
+        self.assertEqual([tool['name'] for tool in self.llm.dialogue_step.call_args_list[0].args[2]],
+                         ['compare_rate_groups'])
+        self.assertEqual(self.llm.dialogue_step.call_count, 3)
+        self.assertIn('Top-1 错误率 24.27% → 24.19%，下降 0.08 个百分点', result['answer'])
+        self.assertIn('Top-5 错误率 7.38% → 7.40%，上升 0.02 个百分点', result['answer'])
+        self.assertIn('21.84% → 21.53%，下降 0.31 个百分点', result['answer'])
+        self.assertEqual(streamed, [result['answer']])
+
+        axis_report = compare_rate_groups({'groups': [
+            {'setting': '10-crop', 'metrics': ['Top-1 错误率'], 'focus': [[1, 2], [3, 4]],
+             'rows': [{'name': '18-layer plain', 'values': ['27.94']},
+                      {'name': '18-layer ResNet A', 'values': ['27.88']},
+                      {'name': '34-layer plain', 'values': ['28.54']},
+                      {'name': '34-layer ResNet A', 'values': ['25.03']}]}]})
+        include_requested_axes(axis_report, '两种网络各自从 18 层加深到 34 层时怎样？')
+        self.assertEqual(axis_report['rate_groups'][0]['focus'], [(1, 2), (3, 4), (1, 3), (2, 4)])
+
+        split = compare_rate_groups({'groups': [
+            {'setting': '10-crop（深度对照：18层）', 'metrics': ['Top-1错误率'], 'focus': [[1, 2]],
+             'rows': [{'name': '18层plain网络', 'values': ['27.94']}, {'name': '18层ResNet A', 'values': ['27.88']}]},
+            {'setting': '10-crop 34层', 'metrics': ['Top-1 错误率', 'Top-5 错误率'], 'focus': [[1, 2]],
+             'rows': [{'name': '34层plain网络', 'values': ['28.54', '10.02']},
+                      {'name': 'ResNet-34 A', 'values': ['25.03', '7.76']}]}]})
+        include_requested_axes(split, '各自从 18 层加深到 34 层时结果怎样？')
+        merged, = split['rate_groups']
+        self.assertEqual(merged['focus'], [(1, 2), (3, 4), (1, 3), (2, 4)])
+        self.assertEqual(merged['deltas_pp']['2:4'], ['-2.85', None])
+
     def test_contextual_followups_have_labels_and_do_not_add_a_model_turn(self):
         text=('原理与例子已经讲清楚。\n<!-- lodestar-followups : {"items":['
               '{"label":"看缓存的代价","prompt":"请结合刚才的 KV cache 说明，比较它节省计算和占用显存的代价。"}]} -->')

@@ -1,10 +1,8 @@
 # 模型与服务
 
-核对日期：2026-11-23。本文描述当前实现；未实现的部分单独列出。
-
 ## 配置关系
 
-`.env` 配置服务、端点、密钥和默认模型；页面维护当前任务的模型与推理偏好。新任务沿用主对话偏好，运行开始时冻结完整请求配置。浏览器不接收服务端密钥。
+`.env` 保存服务端配置。任务沿用主对话偏好创建，开始运行时保存独立请求快照。浏览器使用的是可公开展示的配置。
 
 ```mermaid
 flowchart LR
@@ -17,25 +15,39 @@ flowchart LR
 
 ## 目录与健康
 
-模型目录只表示当前服务提供的候选，不证明有余额。默认优先最近 24 小时内同服务、同账户、相同请求配置成功的模型；不覆盖仍有效的手动选择，不因打开目录额外探测模型。
-
-确认额度耗尽或模型不存在的候选可隐藏并手动恢复尝试。普通限流、连接错误、未知余额不能标成“免费额度耗尽”。点点的一般 404 只记录当轮失败，后续请求仍可正常提交；服务明确返回模型不可用时仍会停用对应模型。健康记录绑定端点、账户和请求配置，不能把其他账户或不同推理参数的成功复用过来。
+| 情形 | 当前行为 |
+| --- | --- |
+| 打开目录 | 读取服务目录及历史健康记录，无需主动探测 |
+| 默认选择 | 优先最近 24 小时同服务、同账户、同配置成功记录，保留有效手动选择 |
+| 模型不可用或额度确认为零 | 可隐藏该候选，由用户手动恢复尝试 |
+| 点点普通 404、未知余额、普通限流 | 按实际错误记录，仍允许以后再次发起 |
+| 管理范围 | 健康记录按端点、账户和配置边界隔离 |
 
 ## 推理与错误
 
-推理开关和预算按模型能力提供，不把某一家服务的参数机械发给所有模型。服务错误、空响应、超时、工具格式错误和取消分别处理，保留可诊断信息与已有证据；不自动换模型或打开付费回退。
+点点等兼容接口实际返回的推理段可独立流式展示。关闭思考的运行保留上游返回诊断，界面只展示回答。思考正文使用有界运行内存，在正文开始或运行结束时释放；聊天库保存最终回答及实际响应指标。
 
-每次原生请求先清除上次观测，避免失败时沿用旧回执。OpenAI 兼容流遇到 `finish_reason=length` 时仍拒绝不完整调用，同时记录结束原因、思考是否出现、可见文字长度及工具参数长度；不保存思考原文和半截参数。保留用户的思考配置和输出上限，不自动续接或重放未完成的调用。
+| 情形 | 当前行为 | 实现 |
+| --- | --- | --- |
+| 推理开关与强度 | 从当前服务和模型的能力计算允许选项 | `providers/capabilities.py`、`chat_settings.py` |
+| 空响应、超时、工具错误、取消 | 分别保留诊断与已有证据，继续使用当前用户选择的模型 | `providers/dialogue.py` |
+| 兼容流输出被截断 | 观测结束原因、是否有思考及输出长度；拒绝不完整工具调用 | `providers/dialogue.py` |
+| 请求和 token 预算 | 真实请求按授权累计，重试计入，记录只覆盖本程序约束 | [验证方法](validation.md) |
+| 离线体验 | `LODESTAR_LLM_MODE=mock`、`LODESTAR_SEARCH_MODE=mock` | `config.py` |
 
-本地请求/token 账本及禁用开关用于约束当前程序，不代表云端免费保护。真实验证沿用当前授权和累计账本，重试计入请求；删除报告或重启服务不能重置费用授权。
+## 行为验收
 
-离线体验显式使用 `LODESTAR_LLM_MODE=mock`、`LODESTAR_SEARCH_MODE=mock`。模拟结果是测试夹具，不是配置模型真实能力的验收。
+| 输入或场景 | 可观察结果 |
+| --- | --- |
+| 提供方不可用或推理选项变更 | 显示能力和错误状态，保留设置边界，需要模型的新请求按当前配置执行。 |
 
 ## 对应实现与验证
 
+DashScope 和点点共用非流式请求发送、用量记录和关闭流程。各自决定认证头、端点、结构化输出参数和模型目录。
+
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/config.py`、`lodestar/chat_settings.py`、`lodestar/providers/dialogue.py`、`lodestar/providers/capabilities.py`、`lodestar/web/model_health.py`、`lodestar/web/static/model-settings.mjs` |
+| 实现 | `lodestar/config.py`、`lodestar/chat_settings.py`、`lodestar/providers/dialogue.py`、`lodestar/providers/openai_chat.py`、`lodestar/providers/dashscope.py`、`lodestar/providers/diandian.py`、`lodestar/providers/capabilities.py`、`lodestar/web/model_health.py`、`lodestar/web/static/model-settings.mjs` |
 | 回归 | `tests/test_model_catalog.py`、`tests/test_model_health.py`、`tests/test_native_provider.py`、`tests/test_model_budget_dashscope.py`、`tests/web_models.test.mjs` |
 
 继续阅读：[对话 Harness](dialogue-harness.md)、[验证方法](validation.md)。

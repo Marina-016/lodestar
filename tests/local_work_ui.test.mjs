@@ -38,3 +38,26 @@ test('opening trusts the host format and encodes IDs instead of supplied URLs',(
   assert.ok(html.includes('id=x%22%20onmouseover%3D%22bad'));
   assert.ok(!html.includes('<img')&&!html.includes('javascript:'));
 });
+
+import {reviewHTML} from '../lodestar/web/static/local-work.mjs';
+test('review escapes all untrusted fields, shows both sides and does not auto-approve',()=>{
+  const attack='<img src=x onerror=alert(1)>';
+  const html=reviewHTML({reason:attack,path:attack,root:attack,id:'test',quote:attack,
+    check:attack,command:attack,diff:['--- a','+++ b','-old','+'+attack].join('\n')});
+  assert.ok(!html.includes('<img'));
+  assert.match(html,/diff-add/);
+  assert.match(html,/diff-del/);
+  assert.match(html,/data-review-reject/);
+  assert.match(html,/data-review-approve/);
+});
+
+test('only successful paired checks display metrics and link to both outputs',()=>{
+  const record={action:'optimization',path:'a.py',id:'c',baseline_id:'b',trial_id:'t',
+    status:'completed',metrics:[{name:'<script>',before:5,after:4}]};
+  const html=actionHTML([record]);
+  assert.ok(!html.includes('<script>'));
+  assert.match(html,/<td>5<\/td><td>4<\/td>/);
+  assert.match(html,/data-local-command="b"/);
+  assert.match(html,/data-local-command="t"/);
+  assert.ok(!actionHTML([{...record,status:'error'}]).includes('<table>'));
+});

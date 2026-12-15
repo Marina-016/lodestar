@@ -58,6 +58,13 @@ def digest(value):
 def prepare(ws, item, result, assistant_id):
     """冻结本轮的论文候选与两条原始消息，不在回答完成后读取新会话焦点。"""
     references=result.get('referenced_papers')
+    if 'paper_activity' in result:
+        activity=result['paper_activity']
+        target=activity.get('target')
+        if activity.get('kind')!='study' or not target:
+            return None
+        key=papers.identity(target['url'])[0]
+        references=[source for source in (references or []) if papers.identity(source['url'])[0]==key] or [target]
     if references is None:
         focus=result.get('paper_focus')
         references=[focus] if isinstance(focus,dict) else []
@@ -92,11 +99,12 @@ def _current(ws, packet):
     return user,answer
 
 
-# Keep code literal. Only paired bold markers used by the Markdown renderer
+# Keep code literal. Only paired emphasis markers used by the Markdown renderer
 # can be omitted from a model-selected excerpt.
 _QUOTE_MARKUP = re.compile(
     r"^`{3,}[^\n]*\n.*?(?:^`{3,}[^\n]*|\Z)|^~{3,}[^\n]*\n.*?(?:^~{3,}[^\n]*|\Z)"
-    r"|`[^\n`]+`|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)", re.M | re.S)
+    r"|`[^\n`]+`|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)"
+    r"|(?<![=\\A-Za-z0-9_])==((?=[^\s=])(?:(?!==)[^\n])+?(?<![\s=]))==(?!=|[A-Za-z0-9_])", re.M | re.S)
 
 
 def _quote_anchor(text, quote):
@@ -105,12 +113,13 @@ def _quote_anchor(text, quote):
     visible, offsets = [], []
     cursor = 0
     for token in _QUOTE_MARKUP.finditer(text):
-        if token[1] is None:
+        group=token.lastindex
+        if group is None:
             continue
         visible.append(text[cursor:token.start()])
         offsets.extend(range(cursor, token.start()))
-        visible.append(token[1])
-        offsets.extend(range(token.start(1), token.end(1)))
+        visible.append(token[group])
+        offsets.extend(range(token.start(group), token.end(group)))
         cursor = token.end()
     if not visible:
         return None
@@ -181,11 +190,16 @@ def save_study(ws, packet, updates):
         target=packet['papers'][ref];quote=update.get('user_quote');status=update.get('status')
         if ref in seen or status not in {'later','reading','read','archived'}:continue
         if not isinstance(quote,str) or not 2<=len(quote.strip())<=800 or quote not in user['content']:continue
+        if status=='read' and (not re.search(r'(?:读完|看完|阅读完|已读|读过|看过)',quote)
+                or re.search(r'(?:没|未|不|无).{0,4}(?:读完|看完|已读|读过|看过)',user['content'])):continue
+        if status=='later' and not re.search(r'(?:稍后|以后|下次|晚点|改天|回头|有空|待学)',quote):continue
+        if status=='archived' and '归档' not in quote:continue
         seen.add(ref)
         paper_id=paper_hub.remember(ws,target,kind='message',ref=answer['id'],item_id=packet['item_id'],
             message_id=answer['id'],project_id=packet['project_id'],label='阅读进度')
         state=ws.conn.execute('SELECT * FROM paper_study_state WHERE paper_id=?',(paper_id,)).fetchone()
         if state['revision']!=target['study_revision']:continue
+        if status=='reading' and state['status'] in ('read','archived') and not re.search(r'重(?:新)?(?:读|看|学)|再读',quote):continue
         changed=state['status']!=status
         if changed:
             paper_hub.update(ws,{'id':paper_id,'revision':state['revision'],'status':status},

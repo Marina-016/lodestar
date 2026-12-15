@@ -1,7 +1,7 @@
 /* A durable fact ledger: scope, revision and Git versions carry the visual hierarchy. */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .library-main .topbar { position: relative; flex-shrink: 0; }
-.library-scroll { flex:1; min-height:0; overflow-y: auto; padding: 30px clamp(22px,4vw,64px) 30px; }
+.library-scroll { flex:1; min-height:0; overflow-y:auto; padding-block:30px; }
 .library-heading { display: flex; align-items: start; justify-content: space-between; gap: 20px; margin: 0 0 20px; }
 .library-heading h1 { font-size: 31px; font-weight: 600; letter-spacing: -1px; margin: 0 0 7px; }
 .library-heading p { font-size: 13px; line-height: 1.65; color: var(--muted); margin: 0; max-width: 540px; }
@@ -106,9 +106,9 @@
 #background-panel, #notifications { border:1px solid var(--line); border-radius:14px; padding:18px; }
 #background-panel .check-row { margin-top:12px; }
 .library-detail label:not(.check-row) { display:block; margin:14px 0 8px; font-size:12px; color:var(--secondary); }
-@media(min-width:1500px) { .library-scroll { padding-inline:max(48px,calc((100% - 1320px)/2)); } }
+.library-scroll { padding-inline:var(--workspace-page-gutter); }
 @media(max-width:760px) {
-  .library-scroll { padding:24px 16px 32px; }
+  .library-scroll { padding-block:24px 32px; }
   .library-heading { gap:16px; }
   .library-heading > .library-actions { width:100%; }
   .library-tools { align-items:stretch; }
@@ -121,6 +121,7 @@
   #research-controls { padding:14px; }
   #research-controls > .library-actions { gap:8px; }
 }
+.library-scroll > * { max-width:var(--workspace-page-max); margin-inline:auto; }
 
 .detail-back { display:none; margin:0 0 14px; }
 @media(max-width:1100px) { .detail-back { display:inline-flex; } .library-detail { scroll-margin-top:16px; } }
@@ -154,7 +155,7 @@
 .paper-library.detail-visible>.library-boundary,
 .paper-library.detail-visible .library-layout>section:not(.library-detail){display:none}
 .paper-library.detail-visible .library-layout{display:block}
-.paper-library.detail-visible .library-detail{border:0;padding:0 0 24px;max-width:840px;margin-inline:auto;width:100%;box-sizing:border-box}
+.paper-library.detail-visible .library-detail{border:0;padding:0 0 24px;max-width:var(--workspace-page-max);margin-inline:auto;width:100%;box-sizing:border-box}
 .paper-library.detail-visible .detail-back{display:inline-flex;align-items:center;min-height:36px;padding-inline:10px;margin:0 0 14px -10px;color:var(--secondary)}
 .paper-library.detail-visible .detail-back:hover{color:var(--accent);background:var(--accent-soft)}
 .paper-detail-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px}
@@ -521,3 +522,37 @@
 .paper-evidence-entry blockquote{margin:6px 0;color:var(--secondary);white-space:pre-wrap}
 .paper-list-question{display:block;margin-top:4px;font-size:11px;color:var(--accent);overflow-wrap:anywhere}
 #paper-quick-filters{flex-wrap:wrap}
+
+.paper-topic-tools {flex-wrap:wrap;gap:6px 10px}
+.paper-topic-tools .paper-topics {flex:1;min-width:min(140px,100%)}
+.paper-topic-tools [data-apply-topic] {color:var(--accent);font-weight:550}
+
+/* The catalogue holds study history. Discovery uses a separate explicit request. */
+.library-actions [data-arxiv]:not([hidden]) {display:inline-flex;align-items:center;gap:8px;padding-inline:16px;border-radius:11px;font-size:13px}
+.library-actions [data-arxiv] svg,.study-empty svg {width:17px;height:17px}
+.paper-library .library-heading {align-items:center;margin-bottom:22px}
+.paper-library .library-heading h1 {font-size:27px;letter-spacing:-.03em;margin:0}
+.paper-library .library-heading p:empty {display:none}
+.paper-library .library-tabs {gap:18px}
+.paper-library .library-tabs button {font-size:14px;padding-inline:2px}
+.paper-library .library-tools {margin-top:18px}
+.paper-library .library-search-field input {font-size:13px}
+.paper-library #entry-list .library-empty {border:none;background:var(--surface);border-radius:14px}
+.study-empty {display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(40px,10vh,100px) 10px}
+.study-empty svg {width:34px;height:34px;stroke-width:1.35;color:#7360d0;margin-bottom:18px}
+.study-empty strong {font-size:18px;font-weight:550}
+.study-empty p {font-size:13px;color:var(--muted);line-height:1.9;margin:10px 0}
+.study-empty button {color:var(--accent);font-size:13px;min-height:36px}
+@media(max-width:650px){
+ .paper-library .library-heading {flex-direction:row;flex-wrap:wrap;gap:10px}
+ .paper-library .library-heading h1 {font-size:21px}
+ .paper-library .library-actions {width:auto;gap:4px}
+ .paper-library .library-actions [data-arxiv] {padding-inline:10px;font-size:12px}
+ .paper-library .library-actions [data-arxiv] svg {display:none}
+ .paper-library .library-heading p {display:none}
+}
+.paper-library.paper-list-mode:has(.study-empty) :is(.library-tools,.library-list-summary,.paper-filter-panel) {display:none}
+.paper-library .paper-list-head {font-size:12px;font-weight:500}
+.paper-library .paper-list-rows .paper-row {transition:background-color .16s ease}
+.paper-library .paper-list-main strong {font-weight:550;line-height:1.55}
+@media(prefers-reduced-motion:reduce){.paper-library .paper-list-rows .paper-row{transition:none}}

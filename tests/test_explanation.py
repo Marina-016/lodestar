@@ -15,7 +15,7 @@ class ExplanationTests(unittest.TestCase):
         context = {'message': '解释一下', 'papers': [], 'candidates': [
             {'url': 'https://paper', 'date': '2026-01-01', 'abstract': abstract}]}
         result = gather(self.ws, self.llm, context)
-        saved = json.loads(self.llm.dialogue_step.call_args.args[1][0]['content'].split('\n', 1)[1].split('\n\nUser request:', 1)[0])
+        saved = json.JSONDecoder().raw_decode(self.llm.dialogue_step.call_args.args[1][0]['content'].split('\n', 1)[1])[0]
         self.assertEqual(saved['sources'][0]['abstract'], abstract)
         self.assertEqual(saved['sources'][0]['date'], '2026-01-01')
         self.assertEqual(result['grounding']['source_depths']['https://paper'], 'abstract')

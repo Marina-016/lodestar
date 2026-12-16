@@ -336,10 +336,13 @@ function watchNotebook(delay=900){
     watchNotebook();
   },delay);
 }
+let messageLimit=60;
 function renderMessages() {
-  $("#messages").innerHTML = state.messages
-    .map((m, index) =>
-      `${beginsNewChat(state.messages[index - 1], m, itemId) ? newChatDivider(m) : ""}${m.role === "user"
+  const start=requestedMessageId ? 0 : Math.max(0,state.messages.length-messageLimit);
+  const older=start ? `<button class="earlier-messages subtle" type="button">加载更早的消息 · 剩余 ${start} 条</button>` : '';
+  $("#messages").innerHTML = older + state.messages.slice(start)
+    .map((m, offset) =>
+      `${beginsNewChat(state.messages[start + offset - 1], m, itemId) ? newChatDivider(m) : ""}${m.role === "user"
         ? userMessage(m, busy())
         : assistant(
             m.content,
@@ -355,7 +358,7 @@ function renderMessages() {
   $("#messages").hidden = !state.messages.length;
   mountDiagrams($("#messages"));
   watchNotebook();
-  $('#study-history').href = '/papers?item=' + encodeURIComponent(itemId);
+  $('#study-history').href = '/memory?view=study&item=' + encodeURIComponent(itemId);
   $("#welcome h1").textContent =
     itemId === "main" ? "今天想研究什么？" : state.item.name;
   $("#welcome>p").innerHTML =
@@ -385,9 +388,13 @@ function render() {
   agenda.refresh(state.agenda);
   modelSettings.render();
   const project = state.projects.find((p) => p.id === state.item.project_id);
+  $('#project-context span').textContent=project?.name||'关联项目';
+  $('#project-context').title=project?'切换项目 · '+project.name:'关联当前对话的项目';
+  $('#nav-papers').href='/papers?item='+encodeURIComponent(itemId);
   $("#scope-label").textContent = `共享个人记忆${project ? " · " + project.name : ""} · 当前任务对话`;
   renderMessages();
   if (requestedMessageId) {
+    messageLimit=Math.max(messageLimit,state.messages.length);
     const target = document.querySelector(`[data-message="${CSS.escape(String(requestedMessageId))}"]`);
     if (target) {
       target.scrollIntoView({ block: "center" });
@@ -436,6 +443,7 @@ async function load(id = itemId) {
     if (epoch !== generation) return;
     state = data;
     contextPanel.invalidate();
+    if(itemId!==id)messageLimit=60;
     itemId = id;
     drafts.activate(id);
     const url=new URL(location.href);
@@ -832,6 +840,24 @@ document.addEventListener("click", (event) => {
   $("#prompt").dispatchEvent(new Event("input"));
   $("#prompt").focus();
 });
+$('#project-context').onclick=()=>{
+  if(!state||busy())return toast('本轮结束后可以切换项目');
+  $('#project-choice').innerHTML=projectOptions(state.item.project_id);
+  $('#project-overview').href=$('#projects').href;
+  $('#project-context-dialog').showModal();
+};
+$('#project-context-form').onsubmit=async event=>{
+  event.preventDefault();
+  if(!state||busy())return toast('本轮结束后可以切换项目');
+  const id=itemId,project=Number($('#project-choice').value)||null;
+  try{
+    if(project!==state.item.project_id){
+      await api('/api/item',{item:id,project_id:project});
+      if(id===itemId)await load(id);
+    }
+    $('#project-context-dialog').close();
+  }catch(error){if(!showFormError(error.message))toast(error.message);}
+};
 $("#home").onclick = () => load("main");
 $("#task-list").onclick = (e) => {
   const b = e.target.closest("[data-item]");
@@ -879,6 +905,16 @@ $("#manage-form").onsubmit = async (e) => {
   }
 };
 $("#messages").onclick = async (e) => {
+  if(e.target.closest('.earlier-messages')){
+    const first=$('#messages .message');
+    const top=first?.getBoundingClientRect().top;
+    const index=Math.max(0,state.messages.length-messageLimit);
+    messageLimit+=60;
+    renderMessages();
+    const anchor=document.querySelectorAll('#messages .message')[Math.min(60,index)];
+    if(first&&anchor) $('.scroll-area').scrollTop+=anchor.getBoundingClientRect().top-top;
+    return;
+  }
   const link = e.target.closest(".answer a");
   if (link) {
     const article = link.closest("[data-message]");
@@ -1090,6 +1126,12 @@ if(initialQuery.has('engineering') && state) {
       const url=new URL(location.href);url.searchParams.delete('engineering');history.replaceState(null,'',url.pathname+url.search);
     }else toast('设计引用已过期或不可用，请从工程设计重新加入');
   } catch(error) {toast(error.message);}
+}
+if(['appearance','model'].includes(initialQuery.get('settings'))){
+  const url=new URL(location.href);
+  url.searchParams.delete('settings');
+  history.replaceState(null,'',url);
+  document.getElementById(initialQuery.get('settings')+'-settings').click();
 }
 if (initialQuery.has('new-task')) $("#new-task").click();
 if (initialQuery.has('tasks')) contextPanel.open('tasks');

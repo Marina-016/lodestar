@@ -51,6 +51,15 @@ def detail(ws, project_id):
         except (ValueError, project_workspaces.RepositoryError) as error:
             workspace = {'error':str(error)}
     return {**project,'readme':row[0] if row else '', 'workspace':workspace,
+            'experiments':[dict(r) for r in ws.conn.execute(
+                '''SELECT e.id,e.created_at,r.paper_key,r.id AS recommendation,
+                          CASE WHEN json_valid(r.source) THEN json_extract(r.source,'$.title') END AS title
+                   FROM paper_candidate_experiments e JOIN paper_recommendations r ON e.recommendation_id=r.id
+                   WHERE r.project_id=? ORDER BY e.id DESC LIMIT 30''',(project_id,))],
+            'changes':[dict(r) for r in ws.conn.execute(
+                '''SELECT c.item_id,c.path,c.status,c.created_at,i.name FROM local_file_changes c
+                   JOIN web_items i ON i.id=c.item_id WHERE i.owner='local' AND i.project_id=?
+                   ORDER BY c.created_at DESC LIMIT 30''',(project_id,))],
             'versions':[dict(r) for r in ws.conn.execute('SELECT branch,commit_sha,synced_at FROM web_project_versions '
                         'WHERE project_id=? ORDER BY id DESC LIMIT 20',(project_id,))],
             'tasks':[{'id':r['id'],'name':r['name'],'status':r['status']} for r in ws.conn.execute(

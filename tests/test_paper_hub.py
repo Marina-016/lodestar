@@ -22,6 +22,41 @@ class PaperHubTests(unittest.TestCase):
         record=learning.record(ws.conn,user_id='web:local',technology='KV cache',method='Selective transfer',event='explained',actor='agent',evidence='助手讲解过方法',paper_url='https://arxiv.org/pdf/2601.00001.pdf')
         return item,message,record['evidence_id']
 
+    def test_workspace_views_keep_favorites_separate_from_learning(self):
+        with self.app.workspace() as ws,ws.conn:
+            self.seed(ws)
+            paper_hub.sync(ws)
+            paper=paper_hub.catalog(ws,view='discover')['papers'][0]
+            pid=paper['id']
+            for _ in range(2):
+                paper_hub.set_favorite(ws,{'id':pid,'favorite':True})
+            self.assertEqual(paper_hub.catalog(ws,view='favorites')['total'],1)
+            self.assertTrue(paper_hub.detail(ws,pid)['paper']['favorite'])
+            self.assertEqual(paper_hub.catalog(ws,view='study')['total'],0)
+            self.assertEqual(paper_hub.catalog(ws,view='notes')['total'],0)
+            paper_hub.update(ws,{'id':pid,'revision':1,'status':'reading','note':'实验笔记'})
+            self.assertEqual(paper_hub.catalog(ws,view='notes')['total'],1)
+            self.assertEqual(paper_hub.catalog(ws,view='discover')['total'],0)
+            self.assertEqual(paper_hub.catalog(ws,view='study')['total'],1)
+            paper_hub.set_favorite(ws,{'id':pid,'favorite':False})
+            self.assertEqual(paper_hub.catalog(ws,view='favorites')['total'],0)
+            self.assertEqual(paper_hub.detail(ws,pid)['paper']['study']['note'],'实验笔记')
+            with self.assertRaises(ValueError):
+                paper_hub.set_favorite(ws,{'id':pid,'favorite':'false'})
+
+    def test_workspace_search_is_local_literal_and_bounded(self):
+        with self.app.workspace() as ws,ws.conn:
+            self.seed(ws)
+            paper_hub.sync(ws)
+            result=conversation_search.workspace_search(ws,'test paper')
+            self.assertEqual(result['papers'][0]['title'],'Test Paper')
+            self.assertEqual(result['messages'][0]['item'],'main')
+            self.assertEqual(conversation_search.workspace_search(ws,'cache')['knowledge'][0]['technology'],'KV cache')
+            self.assertFalse(conversation_search.workspace_search(ws,'%_')['papers'])
+            for bad in [' ','a'*201]:
+                with self.assertRaises(ValueError):
+                    conversation_search.workspace_search(ws,bad)
+
     def test_evidence_and_actual_citation_deduplicate_without_claiming_mastery(self):
         with self.app.workspace() as ws,ws.conn:
             _,_,eid=self.seed(ws);paper_hub.sync(ws)

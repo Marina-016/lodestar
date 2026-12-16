@@ -29,7 +29,7 @@ function readableAccent(color,minimum=4.5) {
 }
 function appearanceTokens(value) {
   const settings=normalizeAppearance(value),custom=settings.accent!=='default';
-  const raw=custom ? settings.accent : '#0071e3',accent=custom ? readableAccent(raw) : raw;
+  const raw=custom ? settings.accent : '#7357ca',accent=custom ? readableAccent(raw) : raw;
   const bubble=settings.bubble==='default' ? '#f5f5f7' : settings.bubble;
   return {'--accent':accent,'--focus':accent+'26','--focus-border':accent+'66',
     '--accent-line':accent+'30','--accent-selection':accent+'1a','--accent-soft':accent+'0d','--accent-outline':accent+'24',
@@ -38,7 +38,7 @@ function appearanceTokens(value) {
     '--table-accent-line':custom ? accent+'30' : 'var(--line)',
     '--primary-bg':custom ? raw : '#1d1d1f','--primary-fg':custom ? foreground(raw) : '#ffffff',
     '--primary-hover':custom ? raw : '#3a3a3c','--primary-border':custom ? accent+'40' : 'transparent',
-    '--nav-active-bg':custom ? raw+'12' : '#ffffff','--nav-active-ink':custom ? accent : '#1d1d1f',
+    '--nav-active-bg':custom ? raw+'12' : '#ffffff','--nav-active-ink':accent,
     '--continue-ink':custom ? accent : '#68558c','--continue-bg':custom ? raw+'16' : '#f2eef8',
     '--source-bg':custom ? raw+'0d' : '#f6f8fb','--source-border':custom ? accent+'24' : '#dfe4ed',
     '--source-hover-bg':custom ? raw+'1a' : '#eef4fa','--source-hover-ink':custom ? accent : '#17497e',
@@ -54,10 +54,29 @@ function applyAppearance(value) {
   for(const [name,color] of Object.entries(appearanceTokens(value))) document.documentElement.style.setProperty(name,color);
 }
 
-    root.LodestarAppearance=Object.freeze({APPEARANCE_KEY,normalizeAppearance,contrastRatio,appearanceTokens,readAppearance,applyAppearance});
+function readTheme(){
+  try{
+    const value=localStorage.getItem('lodestar-theme');
+    if(['dark','light','system'].includes(value))return value;
+  }catch{}
+  return 'light';
+}
+function applyTheme(value){
+  const dark=value==='dark'||(value==='system'&&root.matchMedia('(prefers-color-scheme:dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light';
+}
+
+    root.LodestarAppearance=Object.freeze({readTheme,applyTheme,APPEARANCE_KEY,normalizeAppearance,contrastRatio,appearanceTokens,readAppearance,applyAppearance});
   }
   if(typeof document!=='undefined') {
-    root.LodestarAppearance.applyAppearance(root.LodestarAppearance.readAppearance());
+    const appearance=root.LodestarAppearance;
+    appearance.applyTheme(appearance.readTheme());
+    appearance.applyAppearance(appearance.readAppearance());
+    root.matchMedia?.('(prefers-color-scheme:dark)').addEventListener('change',()=>appearance.applyTheme(appearance.readTheme()));
+    root.addEventListener?.('storage',e=>{
+      if(e.key==='lodestar-theme')appearance.applyTheme(appearance.readTheme());
+      if(e.key===appearance.APPEARANCE_KEY)appearance.applyAppearance(appearance.readAppearance());
+    });
     try {document.documentElement.classList.toggle('sidebar-collapsed',localStorage.getItem('lodestar-sidebar-collapsed')==='true');} catch {}
   }
 })(globalThis);

@@ -90,10 +90,12 @@ class PaperNotesTests(unittest.TestCase):
             other_packet=paper_notes.prepare(ws,item,{'paper_focus':other},other_answer['id'])
             self.save(ws,other_packet,[{**NOTE,'paper_url':other['url'],'user_state':'discussed'}])
             self.assertEqual(paper_hub.catalog(ws,learned_only=True)['total'],2)
+            self.assertEqual(paper_hub.catalog(ws,view='notes')['total'],2)
             found=paper_hub.catalog(ws,learned_only=True,questioned=True)['papers']
             self.assertEqual([paper['questioned_topic']['id'] for paper in found],[saved['topic_id']])
             ws.conn.execute("UPDATE messages SET kind='superseded' WHERE id=?",(answer['id'],))
             self.assertEqual(paper_hub.catalog(ws,learned_only=True,questioned=True)['total'],0)
+            self.assertEqual(paper_hub.catalog(ws,view='notes')['total'],1)
 
     def test_retry_notebook_keeps_the_answer_and_newer_reading_revision(self):
         from lodestar.web.chat_runs import retry_notebook, notebook_status

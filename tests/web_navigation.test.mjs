@@ -7,15 +7,25 @@ const bootstrap=readFileSync(new URL('../lodestar/web/static/appearance.js',impo
 test('the blocking head script restores sidebar width before page modules run',()=>{
   for(const collapsed of [true,false]) {
     const classes=new Set(),properties=new Map();
-    const context={localStorage:{getItem:key=>key==='lodestar-sidebar-collapsed'?String(collapsed):null},document:{documentElement:{style:{setProperty:(key,value)=>properties.set(key,value)},classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)}}}};
+    const context={localStorage:{getItem:key=>key==='lodestar-sidebar-collapsed'?String(collapsed):null},document:{documentElement:{dataset:{},style:{setProperty:(key,value)=>properties.set(key,value)},classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)}}}};
     vm.runInNewContext(bootstrap,context);
     assert.equal(classes.has('sidebar-collapsed'),collapsed);
     assert.ok(properties.has('--nav-active-bg'));
   }
 });
 test('unavailable browser preference storage still permits a normal first paint',()=>{
-  const context={localStorage:{getItem(){throw Error('storage disabled');}},document:{documentElement:{style:{setProperty(){}},classList:{toggle(){}}}}};
+  const context={localStorage:{getItem(){throw Error('storage disabled');}},document:{documentElement:{dataset:{},style:{setProperty(){}},classList:{toggle(){}}}}};
   assert.doesNotThrow(()=>vm.runInNewContext(bootstrap,context));
+});
+
+test('theme is restored on first paint, with system and invalid value fallbacks',()=>{
+  for(const [value,dark,expected] of [['system',true,'dark'],['system',false,'light'],['dark',false,'dark'],['other',true,'light']]){
+    const root={dataset:{},style:{setProperty(){}},classList:{toggle(){}}};
+    const context={document:{documentElement:root},localStorage:{getItem:k=>k==='lodestar-theme'?value:null},
+      matchMedia:()=>({matches:dark,addEventListener(){}})};
+    vm.runInNewContext(bootstrap,context);
+    assert.equal(root.dataset.theme,expected);
+  }
 });
 
 test('mobile navigation confines focus, restores it on close, and releases the page on resize', () => {

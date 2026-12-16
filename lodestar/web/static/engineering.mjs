@@ -8,7 +8,7 @@ import { $, apiClient } from './ui.mjs';
 
 const params=new URLSearchParams(location.search);
 initializeNavigation();
-const closeSidebar=initializeMobileNavigation();
+initializeMobileNavigation();
 const databaseSchema=initializeDatabaseSchema($('#engineering-schema'));
 const api = apiClient('操作失败');
 let packet={documents:[],categories:[]},currentDoc=null,editing=false,creating=false,epoch=0,catalogEpoch=0,searchTimer,busy=false,proposal=null;
@@ -344,11 +344,6 @@ directoryToggle.onclick=()=>{
   updateNavigation();
   if(directoryOpen&&narrow.matches)directory.querySelector('.engineering-doc.selected')?.focus({preventScroll:true});
 };
-$('#nav-engineering').addEventListener('click',event=>{
-  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-  event.preventDefault();
-  closeSidebar(true);
-});
 narrow.addEventListener('change',()=>{
   directoryOpen=!narrow.matches;
   updateNavigation();

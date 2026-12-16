@@ -79,6 +79,7 @@ ASSETS = (
     '/term-help.mjs',
     '/timeline.mjs',
     '/workbench.mjs',
+    '/workspace.mjs',
 )
 
 @lru_cache(maxsize=96)
@@ -110,7 +111,7 @@ def get(handler, path, query):
         with app.workspace() as ws:
             items = app.task_list(ws)
         page = page.replace('__NAVIGATION__', render(path, items, query.get('item', ['main'])[0],
-                    paper_page=path == '/memory' and query.get('tab', [''])[0] in ('papers', 'learning')))
+                    paper_page=path == '/memory' and query.get('tab', [''])[0] == 'papers'))
         page = page.replace('__SIDEBAR_REOPEN__', reopen_button())
         page = page.replace('__BRAND_ICON__', BRAND_ICON)
         return handler.respond(page.encode(), mime='text/html; charset=utf-8')
@@ -263,7 +264,8 @@ def get(handler, path, query):
                 return handler.respond(paper_hub.detail(ws,int(query['id'][0]),int(query['project'][0]) if query.get('project') else None,
                     topic_id=int(query['topic'][0]) if query.get('topic') else None))
             return handler.respond(paper_hub.catalog(ws,query=query.get('query',[''])[0],status=query.get('status',[''])[0],mastery=query.get('mastery',[''])[0],
-                project_id=query.get('project',[None])[0],page=int(query.get('page',['1'])[0]),learned_only=True,
+                project_id=query.get('project',[None])[0],page=int(query.get('page',['1'])[0]),
+                view=query.get('view',[''])[0], learned_only=query.get('view',[''])[0] in ('','study'),
                 sort=query.get('sort',['study'])[0],questioned=query.get('questioned',[''])[0]=='1'))
     if path in ('/api/history','/api/history-message'):
         from lodestar.web import history
@@ -283,6 +285,10 @@ def get(handler, path, query):
         with app.lock,app.workspace() as ws:
             project_id=int(query.get('id',['0'])[0]);projects.detail(ws,project_id)
             return handler.respond(vaults.catalog(ws,project_id,query.get('q',[''])[0]) if path.endswith('notes') else vaults.read(ws,project_id,query.get('path',[''])[0]))
+    if path == '/api/workspace-search':
+        from lodestar.web import conversation_search
+        with app.workspace() as ws:
+            return handler.respond(conversation_search.workspace_search(ws,query.get('query',[''])[0]))
     if path == '/api/library':
         return handler.respond(app.library())
     if path == '/api/paper-library':
@@ -475,6 +481,10 @@ def post(handler, path, data):
             return handler.respond({'error':'无法访问本地文件，请检查目录权限、文件占用和磁盘空间'},400)
     if path == '/api/project-import':
         return handler.respond({'id':app.import_project(data)})
+    if path == '/api/paper-favorite':
+        from lodestar.web import paper_hub
+        with app.lock,app.workspace() as ws,ws.conn:
+            return handler.respond(paper_hub.set_favorite(ws,data))
     if path == '/api/paper-study':
         from lodestar.web import paper_hub
         with app.lock,app.workspace() as ws,ws.conn:

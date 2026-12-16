@@ -27,7 +27,9 @@ def icon(name):
 
 def render(path, items=(), current='main', *, paper_page=False):
     chat = path == '/'
-    selected = '/papers' if paper_page else path
+    selected = '/papers' if paper_page else {
+        '/engineering': '/projects', '/research': '/papers', '/history': '/?item=main',
+    }.get(path, path)
 
     def entry(url, identifier, label, glyph, hint):
         active = selected == url
@@ -39,7 +41,7 @@ def render(path, items=(), current='main', *, paper_page=False):
 
     home = (f'<button class="nav-item{" active" if current == "main" else ""}" id="home"'
             + (' aria-current="page"' if current == 'main' else '')
-            + f'>{icon("home")}<span>主对话</span><kbd class="shortcut" id="home-shortcut">Ctrl 1</kbd></button>') if chat else entry('/?item=main', '', '主对话', 'home', '回到主对话')
+            + f'>{icon("home")}<span>对话</span><kbd class="shortcut" id="home-shortcut">Ctrl 1</kbd></button>') if chat else entry('/?item=main', '', '对话', 'home', '回到主对话')
     agenda = entry('/agenda', 'agenda-open', '日程', 'calendar', '查看每日日程')
     tasks = [t for t in items if t['id'] != 'main']
     visible = [t for t in tasks if t.get('status') != 'archived']
@@ -60,18 +62,19 @@ def render(path, items=(), current='main', *, paper_page=False):
                        + (' hidden' if not archived else '') + f'>查看已归档任务（{archived}）</button>') if chat else ''
     return f'''<aside class="sidebar" id="sidebar" aria-label="工作空间导航">
       <div class="sidebar-heading"><a class="brand" href="/"><span class="brand-mark"><img src="{BRAND_ICON}" width="26" height="26" alt="" /></span><span>Lodestar</span></a><button type="button" class="icon-button sidebar-collapse" id="sidebar-toggle" title="收起导航栏" aria-label="收起导航栏" aria-controls="sidebar" aria-expanded="true">{icon('panel')}</button></div>
+      <button type="button" id="workspace-search" class="workspace-search" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">{icon('search')}<span>搜索</span><kbd>Ctrl K</kbd></button>
       <nav aria-label="工作空间"><div class="nav-group nav-primary" aria-label="常用入口">{home}
         {entry('/papers', 'nav-papers', '论文', 'paper', '从 arXiv 找论文、继续学习和查看笔记')}
         {entry('/projects', 'projects' if chat else 'nav-projects', '项目', 'project', '管理项目、工作区与关联研究')}
-        {entry('/memory', 'memory' if chat else 'nav-memory', '记忆', 'memory', '管理个人偏好、项目事实和任务备注')}
-        {agenda}
-      </div><div class="nav-group nav-tools"><div class="nav-group-label">研究工具</div>
-        {entry('/research', '', '研究收件箱', 'inbox', '筛选候选论文、管理项目订阅和评估适用性')}
-        {entry('/engineering', 'nav-engineering', '工程设计', 'engineering', '架构、设计文档与关联代码')}
-        {entry('/history', '', '搜索对话', 'search', '查找以前的聊天消息和来源')}
+        {entry('/memory', 'memory' if chat else 'nav-memory', '知识', 'memory', '知识点、学习记录、笔记和记忆')}
       </div><div class="nav-group nav-task-group"><div class="nav-section"><span>研究任务 <span id="task-count" class="section-count">{len(tasks)}</span></span>{all_tasks}</div>{create}
         <div class="task-collection"><div id="task-list" class="task-list">{''.join(rows)}</div><p id="tasks-empty" class="sidebar-empty"{' hidden' if visible or (chat and archived) else ''}>{empty}</p>{archived_toggle}</div>
-      </div></nav><div class="sidebar-bottom"><div class="account"><span class="avatar">L</span><span>我的工作空间<small>本地 · 私人</small></span><span class="local-dot"></span></div></div>
+      </div></nav>
+      <div class="workspace-footer">{agenda}
+        <button class="nav-item" type="button" id="workspace-settings" aria-haspopup="dialog">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>设置
+        </button>
+      </div>
     </aside>'''
 
 

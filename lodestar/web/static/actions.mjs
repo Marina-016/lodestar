@@ -58,5 +58,5 @@ export function actionHTML(receipts, { pending = false } = {}) {
     return [];
   });
   if (!rows.length) return "";
-  return `<aside class="action-receipts" aria-label="实际执行记录"><small>执行记录${pending ? " · 本轮仍在运行" : ""}</small><ul>${rows.join("")}</ul></aside>`;
+  return `<details class="action-receipts" aria-label="实际执行记录"${pending||rows.length<=2?" open":""}><summary>执行记录 · ${rows.length}${pending ? " · 本轮仍在运行" : ""}</summary><ul>${rows.join("")}</ul></details>`;
 }

@@ -48,3 +48,34 @@ def context(ws,item_id,message_id):
     for r in [*reversed(before),*after]:
         v=dict(r);v['truncated']=len(v['content'])>12000;v['content']=v['content'][:12000];messages.append(v)
     return {'item_id':item_id,'item_name':item['name'],'target':message_id,'messages':messages}
+
+
+def workspace_search(ws, query):
+    """Local navigation only. Never sync papers, recall model context or read files."""
+    from lodestar.web.memory import USER
+    if not isinstance(query,str) or not 1<=len(query.strip())<=200:
+        raise ValueError('请输入 1 到 200 个字符')
+    term=query.strip()
+    def matches(sql, *values):
+        return [dict(row) for row in ws.conn.execute(sql,values)]
+    return {
+        'projects':matches('''SELECT id,name FROM projects
+            WHERE instr(lower(name||' '||coalesce(description,'')),lower(?))
+            ORDER BY id DESC LIMIT 4''',term),
+        'tasks':matches('''SELECT id,name FROM web_items WHERE owner='local'
+            AND instr(lower(name),lower(?)) ORDER BY created_at DESC LIMIT 4''',term),
+        'papers':matches('''SELECT p.id,p.title FROM library_papers p
+            LEFT JOIN paper_study_state s ON s.paper_id=p.id
+            WHERE instr(lower(p.title||' '||p.authors||' '||p.keywords||' '||coalesce(s.note,'')),lower(?))
+            ORDER BY p.updated_at DESC LIMIT 5''',term),
+        'knowledge':matches('''SELECT technology,method FROM learning_events
+            WHERE user_id=? AND revoked_at IS NULL AND instr(lower(technology||' '||method),lower(?))
+            GROUP BY technology,method ORDER BY max(id) DESC LIMIT 4''',USER,term),
+        'memories':matches('''SELECT id,substr(content,1,120) AS title FROM assistant_memories
+            WHERE user_id=? AND instr(lower(content),lower(?)) ORDER BY updated_at DESC LIMIT 3''',USER,term),
+        'messages':matches('''SELECT i.id AS item,m.id,substr(m.content,
+            max(1,instr(lower(m.content),lower(?))-24),112) AS excerpt FROM messages m
+            JOIN web_items i ON i.conversation_id=m.conversation_id WHERE i.owner='local'
+            AND m.role IN ('user','assistant') AND coalesce(m.kind,'')<>'superseded'
+            AND instr(lower(m.content),lower(?)) ORDER BY m.id DESC LIMIT 5''',term,term)
+    }

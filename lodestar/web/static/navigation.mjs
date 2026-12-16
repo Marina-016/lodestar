@@ -1,4 +1,5 @@
 import './appearance.js';
+import {initializeWorkspaceTools} from './workspace.mjs';
 import {initializeRetrievalStatus} from './retrieval-status.mjs';
 import {initializePageRefresh} from './ui.mjs';
 const {APPEARANCE_KEY,normalizeAppearance,contrastRatio,appearanceTokens,readAppearance,applyAppearance}=globalThis.LodestarAppearance;
@@ -7,6 +8,7 @@ export {normalizeAppearance,contrastRatio,appearanceTokens};
 // Shared navigation is rendered by the HTTP adapter before first paint.
 export function initializeNavigation({replaceOnRefresh=false}={}) {
   initializePageRefresh({replace:replaceOnRefresh});
+  initializeWorkspaceTools();
   applyAppearance(readAppearance());
   for(const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close',()=>clearFormError(dialog));
@@ -100,7 +102,7 @@ export function initializeAppearance() {
   if(!dialog || !trigger) return;
   let current=readAppearance();
   const presets={
-    accent:[['默认','default','#1d1d1f'],['海蓝','#0071e3'],['薄荷','#16836b'],['薰紫','#7764c0'],['暖橙','#c76932'],['玫粉','#bd577d']],
+    accent:[['默认','default','#7357ca'],['海蓝','#0071e3'],['薄荷','#16836b'],['薰紫','#7764c0'],['暖橙','#c76932'],['玫粉','#bd577d']],
     bubble:[['默认','default','#f5f5f7'],['雾蓝','#e8f0fe'],['浅绿','#e8f4ee'],['淡紫','#eeeafa'],['奶杏','#fff0df'],['浅粉','#fce8ef'],['深海','#253950']],
   };
   for(const [kind,colors] of Object.entries(presets)) {

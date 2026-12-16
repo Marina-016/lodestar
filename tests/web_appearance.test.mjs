@@ -7,7 +7,7 @@ test('appearance defaults preserve monochrome controls and neutral user bubbles'
   assert.equal(tokens['--primary-bg'],'#1d1d1f');
   assert.equal(tokens['--user-bubble-bg'],'#f5f5f7');
   assert.equal(tokens['--user-bubble-ink'],'#1d1d1f');
-  assert.equal(tokens['--accent'],'#0071e3');
+  assert.equal(tokens['--accent'],'#7357ca');
   assert.equal(tokens['--table-head-bg'],'var(--surface)');
   assert.equal(tokens['--table-head-ink'],'var(--secondary)');
 });

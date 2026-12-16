@@ -106,7 +106,7 @@ export function paperDetail(value){
  const count=Number(value.discussions?.total||0)+(value.clips?.length||0);
  return `<div class="paper-detail" data-paper-id="${Number(p.id)}">
   <header class="paper-detail-heading"><h2>${esc(p.title)}</h2>${meta?`<p class="paper-byline">${esc(meta)}</p>`:''}
-   <div class="paper-primary-actions"><button type="button" class="primary" data-action="use-paper">继续学习</button>${links.length?`<a class="secondary" href="${esc(links[0])}" target="_blank" rel="noopener noreferrer">打开原文 ↗</a>`:''}</div>
+   <div class="paper-primary-actions"><button type="button" class="primary" data-action="use-paper">继续学习</button><button type="button" class="secondary" data-action="favorite-paper" aria-pressed="${!!p.favorite}">${p.favorite?'已收藏':'收藏'}</button>${links.length?`<a class="secondary" href="${esc(links[0])}" target="_blank" rel="noopener noreferrer">打开原文 ↗</a>`:''}</div>
   </header>
   <div class="paper-detail-tabs" role="tablist" aria-label="论文内容"><button type="button" id="paper-tab-notes" role="tab" data-paper-tab="notes" aria-selected="true" aria-controls="paper-panel-notes">学习记录${count?` <span title="${count} 条主题笔记">${count}</span>`:''}</button><button type="button" id="paper-tab-info" role="tab" data-paper-tab="info" aria-selected="false" aria-controls="paper-panel-info" tabindex="-1">论文资料</button></div>
   <section id="paper-panel-notes" class="paper-detail-panel" role="tabpanel" aria-labelledby="paper-tab-notes">

@@ -89,6 +89,7 @@
 | `paper_origins` | 记录论文从哪条消息、项目或入口收录。 |
 | `paper_recommendations` | 保存推荐论文、命中条件及其收件箱状态。 |
 | `paper_study_changes` | 记录论文学习状态、掌握程度和个人笔记的变更历史。 |
+| `paper_favorites` | 本地个人收藏及收藏时间，独立于学习与掌握证据。 |
 | `paper_study_state` | 保存每篇论文当前的学习状态、掌握程度和个人笔记。 |
 | `paper_watch_runs` | 记录每次论文追踪的执行时间、状态及结果。 |
 | `paper_watches` | 保存项目的论文追踪条件、频率和下次运行时间。 |

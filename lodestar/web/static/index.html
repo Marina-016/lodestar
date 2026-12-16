@@ -96,6 +96,7 @@
             <span id="space-name"></span><span class="divider">/</span
             ><span id="space-subtitle"></span>
           </div>
+          <button type="button" id="project-context" class="project-context" aria-haspopup="dialog" title="选择当前对话关联的项目"><svg aria-hidden="true"><use href="#i-project" /></svg><span>关联项目</span></button>
           <div class="header-actions">
             <button type="button" class="context-button" id="local-work" aria-label="工作目录与产物" aria-haspopup="dialog" title="工作目录与产物"><svg aria-hidden="true"><use href="#i-project" /></svg><span>文件</span></button>
 
@@ -196,6 +197,14 @@
       <span class="selection-divider" aria-hidden="true"></span>
       <button id="save-selection" type="button"><span>记到笔记</span></button>
     </div>
+    <dialog id="project-context-dialog" aria-labelledby="project-context-title">
+      <div class="dialog-heading"><h2 id="project-context-title">关联项目</h2><button type="button" class="subtle" data-close="project-context-dialog" aria-label="关闭">×</button></div>
+      <form id="project-context-form">
+        <label for="project-choice">当前对话</label><select id="project-choice"></select>
+        <p class="fineprint">切换后，后续对话会使用新项目的记忆与已授权资料。历史消息保持不变。</p>
+        <div class="dialog-actions"><a class="text-link" id="project-overview" href="/projects">管理项目</a><button type="submit" class="primary">确认</button></div>
+      </form>
+    </dialog>
     <dialog id="excerpt-dialog" aria-labelledby="excerpt-title">
       <div class="dialog-heading"><h2 id="excerpt-title">记到哪篇论文？</h2><button type="button" class="subtle" data-close="excerpt-dialog">取消</button></div>
       <blockquote class="excerpt-preview"></blockquote>

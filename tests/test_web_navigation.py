@@ -15,18 +15,18 @@ from lodestar.web.server import WebApp, make_server
 
 class NavigationTest(unittest.TestCase):
     def test_one_current_destination_on_every_page_and_legacy_paper_alias(self):
-        for path, label, alias in [('/', '主对话', False),('/agenda','日程',False),('/projects','项目',False),('/papers','论文',False),
-                                   ('/memory','记忆',False),('/research','研究收件箱',False),
-                                   ('/history','搜索对话',False),('/engineering','工程设计',False),('/memory','论文',True)]:
+        for path, label, alias in [('/', '对话', False),('/agenda','日程',False),('/projects','项目',False),('/papers','论文',False),
+                                   ('/memory','知识',False),('/research','论文',False),
+                                   ('/history','对话',False),('/engineering','项目',False),('/memory','论文',True)]:
             with self.subTest(path=path, alias=alias):
                 page=BeautifulSoup(render(path,paper_page=alias),'html.parser')
                 current=page.select('[aria-current="page"]')
                 self.assertEqual(len(current),1)
                 self.assertIn(label,current[0].get_text())
                 self.assertEqual(page.select_one('.nav-item.active'),current[0])
-                self.assertEqual(len(page.select('.nav-primary .nav-item')),5)
-                self.assertEqual(len(page.select('.nav-tools .nav-item')),3)
-                self.assertEqual(page.select_one('.nav-tools #nav-engineering')['href'], '/engineering')
+                self.assertEqual(len(page.select('.nav-primary .nav-item')),4)
+                self.assertIsNotNone(page.select_one('#workspace-search'))
+                self.assertIsNotNone(page.select_one('.workspace-footer #workspace-settings'))
 
     def test_initial_task_counts_match_visible_rows_without_exposing_archived_names(self):
         tasks=[{'id':'main','name':'主对话','status':'active'},
@@ -66,6 +66,7 @@ class NavigationTest(unittest.TestCase):
                     self.assertEqual(len(page.select('#sidebar')),1,path)
                     location = urlsplit(path)
                     self.assertIsNotNone(page.select_one('.app > #sidebar'))
+                    self.assertNotIn('本地 · 私人',page.select_one('#sidebar').get_text(),path)
                     self.assertEqual(page.select_one('#nav-papers').get_text(strip=True),'论文',path)
                     self.assertEqual(len(page.select('#sidebar-reopen')),1,path)
                     self.assertEqual(len(page.select('[aria-current="page"]')),1,path)
@@ -73,7 +74,7 @@ class NavigationTest(unittest.TestCase):
                     self.assertNotIn('__NAVIGATION__',response.text)
                     self.assertNotIn('__SIDEBAR_REOPEN__',response.text)
                     self.assertNotIn('__BRAND_ICON__',response.text)
-                    self.assertIn('工程设计',page.select_one('#sidebar').get_text())
+                    self.assertIn('知识',page.select_one('#sidebar').get_text())
                     self.assertEqual(page.select_one('link[rel="icon"]')['href'],BRAND_ICON)
                     self.assertEqual(page.select_one('.brand-mark img')['src'],BRAND_ICON)
                     refresh = page.select('header.topbar a#reload-page[href]')

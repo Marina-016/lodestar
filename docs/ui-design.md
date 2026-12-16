@@ -6,20 +6,22 @@
 | --- | --- | --- |
 | 主对话和任务 | `/` | 连续交流、运行、来源与工作目录 |
 | 日程 | `/agenda` | 默认显示整月，可切换周视图。选择日期即可查看或编辑当天日程 |
-| 论文 | `/papers` | 在 arXiv 找论文、查看学习记录、知识与方法 |
-| 项目 | `/projects` | 目标、关联任务和工作区 |
-| 记忆 | `/memory` | 个人、项目及任务事实管理 |
+| 论文 | `/papers` | 论文库、发现、收藏和 arXiv 检索，保留学习状态筛选 |
+| 项目 | `/projects` | 项目概览、工程设计、关联论文、实验记录与文件变更 |
+| 知识 | `/memory` | 知识点、学习记录、笔记和原有各类记忆 |
 | 工程设计 | `/engineering` | 产品规格、设计文档、编辑与代码对齐 |
 | 数据库结构 | `/engineering?doc=data-design.md` | 左侧搜索并选择表，右侧显示用途说明，用页签查看字段、外键、索引和 SQL；窄屏上下排列 |
-| 研究收件箱 | `/research` | 汇集对话、学习和推荐中的论文，按项目管理候选、订阅与适用性评估 |
+| 论文 · 发现 | `/research` | 汇集对话、学习和推荐中的论文，按项目管理候选、订阅与适用性评估 |
 | 历史检索 | `/history` | 找回保留的原始消息 |
 
 | 交互 | 当前规则 |
 | --- | --- |
-| 全局导航 | 服务端统一生成当前入口。「工程设计」直接显示在侧栏研究工具。子页面共用内容最大宽度与左右留白。工程设计保留工作空间侧栏和收起偏好，顶栏独立收放文档目录 |
+| 全局导航 | 服务端统一生成当前入口。四个一级入口是对话、论文、项目、知识。项目内进入工程设计，论文内进入发现，底部保留日程与设置。子页面共用内容最大宽度与左右留白。工程设计保留工作空间侧栏和收起偏好，顶栏独立收放文档目录 |
 | 窄屏工程设计 | 顶栏提供「文档目录」，打开文档后返回正文。工作空间导航由统一菜单打开 |
-
-对话、日程、论文、记忆、项目和搜索页使用同一套移动导航控制。打开侧栏后，键盘焦点留在侧栏内，关闭后返回导航按钮。
+| 移动导航 | 打开侧栏后键盘焦点留在侧栏内，关闭后返回导航按钮 |
+| 搜索 | Ctrl+K 或 ⌘K 打开本地检索。按方向键选择、回车打开。仅查询本地资料与消息，未发送内容不入索引 |
+| 对话 | 顶栏可确认切换项目。长对话先渲染最近 60 条，点击加载更早内容。指定消息深链直接定位，执行回执可折叠 |
+| 设置 | 支持浅色、深色和跟随系统，偏好保存在本机，也能进入模型选项与外观设置 |
 | 任务与日程 | 任务与归档入口共用可滚动区域。主对话中只有归档任务时仅显示归档入口，日程便签保持独立 |
 | arXiv 查找 | 对话与论文共用搜索窗口。宽屏最大宽度 1080 px，摘要字号 16 px。结果独立滚动，搜索栏保持可见 |
 | 外观 | 加载前恢复侧栏偏好和主题色；对话、论文笔记和工程表格的表头及重点边框随主题更新；标签页、侧栏和欢迎页使用版本化的浅紫圆角底的无限沙漏标志。侧栏图标为 26 px，内部沙漏高约 17 px。空白对话以输入框为中心，下方提供「找 arXiv 论文」「学习记录」「改进项目」。已有消息时在输入框工具栏找论文。实际读到 arXiv 内容后，回答上方展示原文链接，区分正文片段和仅摘要。审阅差异时可放大查看，审批期间小 lolo 自动避让 |
@@ -111,7 +113,7 @@ stateDiagram-v2
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/response-ui.mjs`、`lodestar/web/static/model-settings.mjs`、`lodestar/web/static/index.html`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs`、`lodestar/web/static/quote.mjs`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/paper_clips.py` |
+| 实现 | `lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/workspace.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/response-ui.mjs`、`lodestar/web/static/model-settings.mjs`、`lodestar/web/static/index.html`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs`、`lodestar/web/static/quote.mjs`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/paper_clips.py` |
 | 回归 | `tests/test_web_navigation.py`、`tests/web_navigation.test.mjs`、`tests/web_actions.test.mjs`、`tests/web_response_ui.test.mjs`、`tests/web_message_view.test.mjs`、`tests/web_engineering.test.mjs`、`tests/web_timeline.test.mjs`、`tests/web_composer.test.mjs`、`tests/web_drafts.test.mjs`、`tests/test_term_help.py`、`tests/web_term_help.test.mjs`、`tests/retrieval_status_ui.test.mjs` |
 | 日程页及便签 | `lodestar/web/static/agenda.html`、`lodestar/web/static/agenda-page.mjs`、`lodestar/web/static/agenda.mjs`、`lodestar/web/static/agenda.css`、`lodestar/web/agenda.py`、`tests/web_agenda.test.mjs`、`tests/test_calendar.py` |
 

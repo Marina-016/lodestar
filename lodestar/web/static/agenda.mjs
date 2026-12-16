@@ -115,7 +115,7 @@ export function widgetHTML(packet, expanded=true, item='main'){
 export function initializeAgendaWidget({api,notify,getItemId,onContext=()=>{}}){
   const widget=document.createElement('section');
   widget.className='agenda-widget';widget.setAttribute('aria-label','每日日程便签');widget.hidden=true;
-  document.querySelector('#sidebar .sidebar-bottom').before(widget);
+  document.querySelector('#sidebar .workspace-footer').before(widget);
   let expanded=!matchMedia('(max-height:780px)').matches;
   try {
     const stored=localStorage.getItem('lodestar-agenda-expanded');

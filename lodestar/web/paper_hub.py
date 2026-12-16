@@ -6,6 +6,10 @@ import re
 from lodestar.memory import papers
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS paper_favorites (
+ paper_id INTEGER PRIMARY KEY REFERENCES library_papers(id) ON DELETE CASCADE,
+ saved_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS paper_study_state (
  paper_id INTEGER PRIMARY KEY REFERENCES library_papers(id),
  status TEXT NOT NULL DEFAULT 'inbox', mastery TEXT NOT NULL DEFAULT 'unknown',
@@ -293,6 +297,8 @@ def enrich(conn,paper):
 def detail(ws,paper_id,project_id=None,*,topic_id=None):
     value=papers.detail(ws.conn,paper_id,project_id)
     value['paper']=enrich(ws.conn,value['paper'])
+    value['paper']['favorite']=bool(ws.conn.execute(
+        'SELECT 1 FROM paper_favorites WHERE paper_id=?',(paper_id,)).fetchone())
     observations=evidence(ws.conn,paper_id)
     value['evidence']=observations[:40]
     value['origins']=[dict(r) for r in ws.conn.execute('SELECT * FROM paper_origins WHERE paper_id=? ORDER BY message_id DESC LIMIT 40',(paper_id,))]
@@ -305,20 +311,59 @@ def detail(ws,paper_id,project_id=None,*,topic_id=None):
     _dated(ws,value['paper'],observations,value['discussions'])
     return value
 
-def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1,learned_only=False,sort='',questioned=False):
+def set_favorite(ws, data):
+    paper_id, saved = data.get('id'), data.get('favorite')
+    if type(paper_id) is not int or type(saved) is not bool:
+        raise ValueError('收藏参数无效')
+    if not ws.conn.execute('SELECT 1 FROM library_papers WHERE id=?', (paper_id,)).fetchone():
+        raise LookupError('找不到论文')
+    if saved:
+        ws.conn.execute('INSERT OR IGNORE INTO paper_favorites VALUES (?,?)',
+                        (paper_id, datetime.now(timezone.utc).isoformat()))
+    else:
+        ws.conn.execute('DELETE FROM paper_favorites WHERE paper_id=?', (paper_id,))
+    return {'id':paper_id, 'favorite':saved}
+
+
+def catalog(ws,*,query='',status='',mastery='',project_id=None,page=1,learned_only=False,sort='',questioned=False,view=''):
+    if view not in ('','all','favorites','notes','reading','study','discover'):
+        raise ValueError('未知论文视图')
     if not isinstance(query,str) or len(query)>200 or status not in {'',*papers.STATUSES} or mastery not in {'',*MASTERY} or sort not in ('','study','publication') or type(page) is not int or not 1<=page<=100000:
         raise ValueError('论文筛选条件无效')
     from lodestar.web import paper_notes
-    # Search paper metadata. Learning observations remain available in the evidence panel.
+    # Narrow the candidate list before computing evidence and dates.
+    clauses, args = [], []
+    if project_id:
+        clauses.append('p.id IN (SELECT paper_id FROM library_paper_projects WHERE project_id=?)')
+        args.append(int(project_id))
+    if view=='favorites':
+        clauses.append('p.id IN (SELECT paper_id FROM paper_favorites)')
+    if view=='notes':
+        clauses.append("""(s.note<>'' OR p.id IN (SELECT paper_id FROM paper_note_clips WHERE status='ready')
+            OR p.id IN (SELECT paper_id FROM paper_discussion_notes WHERE value_kind<>'discarded'))""")
+    if view=='reading':
+        clauses.append("s.status='reading'")
+    for field,value in [('status',status),('mastery',mastery)]:
+        if value:
+            clauses.append('s.'+field+'=?')
+            args.append(value)
+    sql='SELECT p.* FROM library_papers p LEFT JOIN paper_study_state s ON s.paper_id=p.id'
+    if clauses:
+        sql+=' WHERE '+' AND '.join(clauses)
     rows=[]
-    papers_by_update=ws.conn.execute('SELECT * FROM library_papers ORDER BY updated_at DESC,id DESC').fetchall()
-    for r in papers_by_update:
-        p=enrich(ws.conn,papers._row(r))
-        if learned_only and (not p['assessment'] or p['assessment']['kind']=='not_started'): continue
-        if project_id and not ws.conn.execute('SELECT 1 FROM library_paper_projects WHERE paper_id=? AND project_id=?',(p['id'],int(project_id))).fetchone(): continue
-        if status and p['study']['status']!=status: continue
-        if mastery and p['study']['mastery']!=mastery: continue
-        if query.strip().casefold() not in ' '.join([p['title'],*p['authors'],*p['keywords']]).casefold(): continue
+    needle=query.strip().casefold()
+    # Finish the cursor before note lookups register their SQLite digest function.
+    candidates=ws.conn.execute(sql+' ORDER BY p.updated_at DESC,p.id DESC',args).fetchall()
+    for r in candidates:
+        p=papers._row(r)
+        if needle and needle not in ' '.join([p['title'],*p['authors'],*p['keywords']]).casefold(): continue
+        p=enrich(ws.conn,p)
+        learned=bool(p['assessment'] and p['assessment']['kind']!='not_started')
+        if (learned_only or view=='study') and not learned: continue
+        if view=='discover' and (learned or p['study'] and p['study']['status']=='archived'): continue
+        if view=='notes' and not (p['study'] or {}).get('note'):
+            clip=ws.conn.execute("SELECT 1 FROM paper_note_clips WHERE paper_id=? AND status='ready' LIMIT 1",(p['id'],)).fetchone()
+            if not clip and not paper_notes.catalog(ws,p['id'],limit=1)['notes']: continue
         if questioned:
             notes=paper_notes.catalog(ws,p['id'],limit=1,user_state='questioned')['notes']
             if not notes: continue

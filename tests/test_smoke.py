@@ -236,7 +236,11 @@ class SmokeTestCase(unittest.TestCase):
             html=urllib.request.urlopen(base+"/",timeout=5).read().decode("utf-8")
             self.assertTrue(html.lstrip().startswith("<!doctype html"))
             self.assertIn('id="sidebar"',html)
-            self.assertIn('href="/engineering"',html)
+            self.assertIn('href="/projects"',html)
+            self.assertIn('id="workspace-search"',html)
+            for path in ('/projects','/engineering','/workspace.mjs'):
+                with urllib.request.urlopen(base+path,timeout=5) as response:
+                    self.assertEqual(response.status,200)
             state=json.loads(urllib.request.urlopen(base+"/api/state?item=main",timeout=5).read())
             self.assertEqual(state["item"]["id"],"main")
             self.assertEqual(state["messages"],[])

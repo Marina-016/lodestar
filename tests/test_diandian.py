@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from lodestar.config import Config
 from lodestar.llm import LLMClient, LLMError
@@ -30,6 +30,45 @@ class DianDianTests(unittest.TestCase):
         self.assertNotIn('enable_thinking', call.call_args.kwargs['json'])
         self.assertEqual(call.call_args.kwargs['json']['chat_template_kwargs'], {'enable_thinking':False})
         self.assertEqual(client._diandian.usage[0]['total_tokens'], 12)
+
+    def test_stream_read_uses_dialogue_budget_and_preserves_shorter_deadlines(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        with patch.dict(os.environ, {'DIANDIAN_API_KEY': 'test-not-real'}), patch(
+                'lodestar.providers.diandian.requests.post', return_value=response) as post:
+            for budget in (360, 30):
+                cfg = self.config()
+                cfg.conversation_timeout_s = budget
+                cfg.llm_thinking = True
+                client = LLMClient(cfg)
+                self.addCleanup(client.close)
+                response.iter_lines.return_value = iter([
+                    'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+                    'data: [DONE]'])
+                result = client.dialogue_step('system', [{'role':'user','content':'ok'}], [])
+                self.assertEqual(result['content'][0]['text'], 'ok')
+                self.assertEqual(post.call_args.kwargs['timeout'], (15, budget))
+            self.assertEqual(post.call_count, 2)
+
+    def test_server_error_identifies_upstream_and_keeps_specific_diagnostics(self):
+        from lodestar.response_copy import error_message
+        message = error_message({'code':'http_error', 'http_status':500})
+        self.assertIn('服务端', message)
+        self.assertIn('HTTP 500', message)
+        self.assertNotIn('密钥', message)
+        self.assertIn('额度', error_message({'code':'quota_exhausted', 'http_status':503}))
+
+    def test_dialogue_read_timeout_never_replays_request(self):
+        from requests.exceptions import ReadTimeout
+        from lodestar.llm import error_details
+        with patch.dict(os.environ, {'DIANDIAN_API_KEY': 'test-not-real'}), patch(
+                'lodestar.providers.diandian.requests.post', side_effect=ReadTimeout()) as post:
+            client = LLMClient(self.config())
+            self.addCleanup(client.close)
+            with self.assertRaises(LLMError) as caught:
+                client.dialogue_step('system', [{'role':'user','content':'ok'}], [])
+            self.assertEqual(error_details(caught.exception)['code'], 'timeout')
+            post.assert_called_once()
 
     def test_explicit_thinking_uses_only_documented_field(self):
         cfg = self.config()

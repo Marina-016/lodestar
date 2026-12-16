@@ -5,7 +5,7 @@ ERRORS = {
     'tool_protocol': '这次工具调用的格式没对上，lolo纠正一次后还是没接好，先停在这里。已完成的操作会保留，这段文字不会当作命令执行。',
     'action_incomplete': '这轮 lolo 只说明了要做什么，还没完成对应操作。可以点“重新生成”再试一次。',
     'artifact_unverified': '这轮没有保存出所说的文件，不能当作已完成。请重新生成文件。',
-    'timeout': '这次等得有点久，模型服务没有及时返回完整回复。可以点“重新生成”再试一次。',
+    'timeout': '模型回复超时了。若连续失败，建议稍后再试，或在对话设置里切换模型后重新生成。',
     'connection': '这次没连上模型服务。你的问题还在，检查网络或服务地址后再试试。',
     'stream_interrupted': '这轮对话中途断线了，已经收到的内容会保留。点“重新生成”，lolo 再来一次。',
     'upstream_stream_error': '模型服务在回复途中报错了，已生成的内容会保留。可以重新生成。',
@@ -25,6 +25,8 @@ ERRORS = {
 def error_message(diagnostic):
     text = ERRORS.get(diagnostic.get('code'), '这次没能顺利接上。你的问题还在，可以重新生成，让 lolo 再试一次。')
     status = diagnostic.get('http_status')
+    if diagnostic.get('code') == 'http_error' and isinstance(status, int) and 500 <= status < 600:
+        text = '模型服务端暂时出错。请稍后重试，或在对话设置里切换可用模型后重新生成。'
     if status is not None:
         text += f'（HTTP {status}）'
     return text

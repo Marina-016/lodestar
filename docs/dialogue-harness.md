@@ -49,7 +49,7 @@ flowchart TD
 | 参数或约束 | 默认值与范围 | 实现 |
 | --- | --- | --- |
 | 检索、阅读和核对共享预算 | 默认 8 次，`LODESTAR_DIALOGUE_MAX_OPERATIONS` 范围 1–20 | `config.py`、`agent/dialogue.py::gather` |
-| 对话截止时间 | 默认 360 秒，`LODESTAR_CONVERSATION_TIMEOUT` 范围 15–600 秒，流式心跳不重置 | `config.py`、`providers/dialogue.py` |
+| 对话截止时间 | 默认 360 秒，`LODESTAR_CONVERSATION_TIMEOUT` 范围 15–600 秒，流式心跳不重置。点点对话的连接最多等待 15 秒，读取使用对话预算，非对话调用仍使用独立超时。超时不自动重发 | `config.py`、`providers/dialogue.py` |
 | 工具可用性 | 区分最初提供、仍可调用、本轮失败和本轮暂停。下一轮重新初始化 | `agent/dialogue.py` |
 | 时间 | 本轮采用上海时间。历史相对日期绑定原消息，续写保留原回答的时间记录 | `time_context.py`、[上下文设计](context-design.md) |
 

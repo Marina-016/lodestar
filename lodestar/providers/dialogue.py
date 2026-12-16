@@ -187,12 +187,18 @@ def _openai_step(client, system, messages, tools, on_text, *, tool_choice=None):
     # upstream SSE heartbeat can therefore keep an otherwise stalled dialogue
     # alive indefinitely. Conversation timeout is an end-to-end UI budget.
     conversation_timeout_s = client.config.conversation_timeout_s
+    # DianDian may not send headers until its first reasoning token. Keep
+    # connect bounded, but don't let the shorter non-chat timeout preempt
+    # the configured conversation budget while waiting for that token.
+    timeout = min(client.config.llm_timeout_s, conversation_timeout_s)
+    if client._diandian is not None:
+        timeout = (min(15, timeout), conversation_timeout_s)
     request_start = time.monotonic()
     first_text_ms, first_reasoning_ms = None, None
     deadline = request_start + conversation_timeout_s
     with transport.post(adapter.base_url + '/chat/completions',
             headers=headers, json=payload,
-            timeout=min(client.config.llm_timeout_s, conversation_timeout_s), stream=True) as response:
+            timeout=timeout, stream=True) as response:
         headers_ms = round((time.monotonic()-request_start)*1000)
         try:
             raise_for_status(response)

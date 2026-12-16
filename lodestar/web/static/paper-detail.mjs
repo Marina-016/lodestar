@@ -108,7 +108,7 @@ export function paperDetail(value){
   <header class="paper-detail-heading"><h2>${esc(p.title)}</h2>${meta?`<p class="paper-byline">${esc(meta)}</p>`:''}
    <div class="paper-primary-actions"><button type="button" class="primary" data-action="use-paper">继续学习</button><button type="button" class="secondary" data-action="favorite-paper" aria-pressed="${!!p.favorite}">${p.favorite?'已收藏':'收藏'}</button>${links.length?`<a class="secondary" href="${esc(links[0])}" target="_blank" rel="noopener noreferrer">打开原文 ↗</a>`:''}</div>
   </header>
-  <div class="paper-detail-tabs" role="tablist" aria-label="论文内容"><button type="button" id="paper-tab-notes" role="tab" data-paper-tab="notes" aria-selected="true" aria-controls="paper-panel-notes">学习记录${count?` <span title="${count} 条主题笔记">${count}</span>`:''}</button><button type="button" id="paper-tab-info" role="tab" data-paper-tab="info" aria-selected="false" aria-controls="paper-panel-info" tabindex="-1">论文资料</button></div>
+  <div class="paper-detail-tabs" role="tablist" aria-label="论文内容"><button type="button" id="paper-tab-notes" role="tab" data-paper-tab="notes" aria-selected="true" aria-controls="paper-panel-notes">学习记录${count?` <span title="${count} 条主题笔记">${count}</span>`:''}</button><button type="button" id="paper-tab-info" role="tab" data-paper-tab="info" aria-selected="false" aria-controls="paper-panel-info" tabindex="-1">论文资料</button>${p.canonical_url?.startsWith('https://arxiv.org/abs/')?'<button type="button" id="paper-tab-reader" role="tab" data-paper-tab="reader" aria-selected="false" aria-controls="paper-panel-reader" tabindex="-1">精读</button>':''}</div>
   <section id="paper-panel-notes" class="paper-detail-panel" role="tabpanel" aria-labelledby="paper-tab-notes">
    ${studyProgress(value)}
    ${studyPanel(value)}
@@ -119,11 +119,12 @@ export function paperDetail(value){
    ${projectCard(value.projects||[],value.project)}
    ${citationMetrics(value.impact)}
   </section>
+  <section id="paper-panel-reader" class="paper-detail-panel" role="tabpanel" aria-labelledby="paper-tab-reader" hidden></section>
  </div>`;
 }
 
 export function selectPaperTab(root,name,{focus=false}={}){
- const selected=name==='info'?'info':'notes';
+ const selected=['reader','info'].includes(name)?name:'notes';
  for(const button of root.querySelectorAll('[data-paper-tab]')){
   const active=button.dataset.paperTab===selected;
   button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
@@ -159,6 +160,8 @@ export function paperTabKey(root,event){
  const current=event.target.closest('[data-paper-tab]');
  if(!current||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
  event.preventDefault();
- const name=event.key==='Home'?'notes':event.key==='End'?'info':current.dataset.paperTab==='notes'?'info':'notes';
+ const names=Array.from(root.querySelectorAll('[data-paper-tab]'),el=>el.dataset.paperTab);
+ const i=names.indexOf(current.dataset.paperTab);
+ const name=event.key==='Home'?names[0]:event.key==='End'?names.at(-1):names[(i+(event.key==='ArrowLeft'?-1:1)+names.length)%names.length];
  selectPaperTab(root,name,{focus:true});
 }

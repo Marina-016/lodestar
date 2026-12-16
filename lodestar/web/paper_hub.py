@@ -6,6 +6,12 @@ import re
 from lodestar.memory import papers
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS study_snapshots (
+ paper_id INTEGER NOT NULL REFERENCES library_papers(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, digest TEXT NOT NULL, packet TEXT NOT NULL,
+ report TEXT, fetched_at TEXT NOT NULL, PRIMARY KEY(paper_id,version)
+);
+
 CREATE TABLE IF NOT EXISTS paper_favorites (
  paper_id INTEGER PRIMARY KEY REFERENCES library_papers(id) ON DELETE CASCADE,
  saved_at TEXT NOT NULL

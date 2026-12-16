@@ -100,6 +100,7 @@ flowchart TD
 
 | 场景 | 状态与恢复 | 实现 |
 | --- | --- | --- |
+| 精读与对比 | 仅手动从 arXiv 提取。固定版本的 PDF 按页分段，网页正文和摘要逐级回退，版本检查可能使用元数据缓存。研究档案最多送出 14 个片段，逐条校验引文与编号，语义仍需核对。可按手动自评和讲解方式生成草稿，或对比 2 至 4 篇。提取、生成和比较均不改变掌握度 | `web/study_reader.py`、`static/study-reader.mjs` |
 | 页签与返回 | 保留当前论文页签、展开位置和列表滚动；页签支持方向键及 Home/End，引用指标按需查询 | `static/library.mjs`、`static/paper-detail.mjs` |
 | 原位编辑 | 草稿按论文和笔记保存。「稍后再写」保留，「放弃修改」撤销本次编辑；版本冲突保留旧稿 | `static/paper-note-editor.mjs`、`web/paper_notes.py` |
 | 自动补充手动笔记 | 后续讨论单独显示，用户可再次编辑合并；来源失效时保留人工正文 | `web/paper_notes.py` |
@@ -148,7 +149,7 @@ flowchart TD
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/paper_hub.py`、`lodestar/web/paper_notes.py`、`lodestar/agent/exposure.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tools.py`、`lodestar/web/http_routes.py`、`lodestar/memory/papers.py`、`lodestar/web/static/paper-detail.mjs`、`lodestar/web/static/paper-study.mjs`、`lodestar/web/static/paper-note-editor.mjs`、`lodestar/web/static/library.mjs`、`lodestar/web/static/library.css`、`lodestar/web/static/library-views.mjs`、`lodestar/web/paper_clips.py`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/research.py`、`lodestar/agent/candidate.py`、`lodestar/web/background.py`、`lodestar/agent/watch.py` |
-| 回归 | `tests/test_paper_hub.py`、`tests/test_paper_impact.py`、`tests/test_research_workbench.py`、`tests/test_watch.py`、`tests/test_user_paper_urls.py`、`tests/test_paper_notes.py`、`tests/web_paper_study.test.mjs`、`tests/web_paper_detail.test.mjs`、`tests/test_web.py` |
+| 实现 | `lodestar/web/study_reader.py`、`lodestar/web/static/study-reader.mjs`、`lodestar/web/paper_hub.py`、`lodestar/web/paper_notes.py`、`lodestar/agent/exposure.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tools.py`、`lodestar/web/http_routes.py`、`lodestar/memory/papers.py`、`lodestar/web/static/paper-detail.mjs`、`lodestar/web/static/paper-study.mjs`、`lodestar/web/static/paper-note-editor.mjs`、`lodestar/web/static/library.mjs`、`lodestar/web/static/library.css`、`lodestar/web/static/library-views.mjs`、`lodestar/web/paper_clips.py`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/research.py`、`lodestar/agent/candidate.py`、`lodestar/web/background.py`、`lodestar/agent/watch.py` |
+| 回归 | `tests/test_study_reader.py`、`tests/web_study_reader.test.mjs`、`tests/test_paper_hub.py`、`tests/test_paper_impact.py`、`tests/test_research_workbench.py`、`tests/test_watch.py`、`tests/test_user_paper_urls.py`、`tests/test_paper_notes.py`、`tests/web_paper_study.test.mjs`、`tests/web_paper_detail.test.mjs`、`tests/test_web.py` |
 
 继续阅读：[检索可靠性](retrieval-reliability.md)、[研究实验](experiments-design.md)。

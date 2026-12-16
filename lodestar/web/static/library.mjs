@@ -1,3 +1,4 @@
+import {mountReader} from './study-reader.mjs';
 import { initializeArxiv } from './arxiv-picker.mjs';
 import { escape as esc, safeUrl } from './markdown.mjs';
 import { scopes, noteRow, noteDetail, paperList, paperDetail, projectRow, projectDetail, stamp } from './library-views.mjs';
@@ -144,6 +145,13 @@ function syncStudySave(form){
 }
 function renderPaper(value,view){
   $('#entry-detail').innerHTML=paperDetail(value);restorePaperView($('#entry-detail'),view);
+  if($('#paper-tab-reader')){
+    if(params.get('reader')==='1' && String(value.paper.id)===params.get('paper')){
+      selectPaperTab($('#entry-detail'),'reader');
+      params.delete('reader');
+    }
+    mountReader($('#paper-panel-reader'),api,value.paper,contextItem);
+  }
   markPaperDrafts(value.paper.id);syncStudySave($('#paper-study-form'));mountDiagrams($('#entry-detail'));revealDetail();
   watchClips();
   if(view?.paperId===String(value.paper.id)&&Number.isFinite(view.scrollTop))$('.library-scroll').scrollTop=view.scrollTop;
@@ -381,6 +389,7 @@ $('#paper-editor-form').onsubmit=e=>save($('#paper-editor-form'),e,async()=>{
   $('#paper-editor').close(); paperEditing=null; clearDetail(); await load(); await openPaper(result.paper.id,view); toast('论文资料已保存');
 });
 $('#entry-detail').onclick=async event=>{
+  if(event.target.closest('#paper-panel-reader'))return;
   const button=event.target.closest('button'); if(!button || pending) return;
   if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
   if(button.dataset.applyTopic){

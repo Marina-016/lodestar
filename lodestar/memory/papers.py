@@ -157,6 +157,10 @@ def save(conn, data):
         if revision is not None and revision != row['revision']:
             raise ValueError('论文资料已更新，请刷新后再保存')
         if row['paper_key'] != key:
+            # The web reader pins quotes to an immutable arXiv identity.
+            if (conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_snapshots'").fetchone()
+                    and conn.execute('SELECT 1 FROM study_snapshots WHERE paper_id=? LIMIT 1',(paper_id,)).fetchone()):
+                raise ValueError('该论文已有精读快照，请另存新论文以保留原文和引文。')
             conflict = conn.execute('SELECT id FROM library_papers WHERE paper_key=? AND id<>?', (key,paper_id)).fetchone()
             if conflict:
                 raise ValueError('该链接已对应另一条论文资料')

@@ -1097,6 +1097,21 @@ if (initialQuery.has('study') && state && itemId===initialQuery.get('item')) {
   history.replaceState(history.state,'',url);
   if(paper) choosePaper(paper);
 }
+if(initialQuery.has('reading') && state){
+  try{
+    const data=JSON.parse(sessionStorage.getItem('lodestar-reading'));
+    if(data?.key!==initialQuery.get('reading')||data.item!==itemId||!(Math.abs(Date.now()-data.created)<1800000))
+      toast('精读引用已过期或对话已切换，请重新选择');
+    else if(appendReference(data.reference)){
+      const input=$('#prompt');
+      input.value=[input.value,data.prompt].filter(Boolean).join('\n\n');
+      input.dispatchEvent(new Event('input'));drafts.save();
+      sessionStorage.removeItem('lodestar-reading');
+      const url=new URL(location.href);url.searchParams.delete('reading');history.replaceState(null,'',url);
+      input.focus();toast('论文片段已加入参考文本，确认后发送');
+    }
+  }catch{toast('无法读取精读引用，请检查浏览器存储设置');}
+}
 if(initialQuery.has('method') && state){
   try{
     const packet=JSON.parse(sessionStorage.getItem('lodestar-method')||'null');

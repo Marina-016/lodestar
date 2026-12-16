@@ -29,7 +29,11 @@ def lookup(config, query):
             if url:
                 sources = [s for s in sources if s['url'] == url]
         elif url:
-            sources = [dict(paper_read._fetch_abstract(url.rsplit('/', 1)[1], config.tool_timeout_s), url=url)]
+            meta = paper_read._fetch_abstract(url.rsplit('/', 1)[1], config.tool_timeout_s)
+            resolved = normalize_arxiv_url('https://arxiv.org/abs/' + meta.get('arxiv_id', ''))
+            if resolved and resolved.split('/abs/')[1].split('v')[0] == url.split('/abs/')[1].split('v')[0]:
+                url = resolved
+            sources = [dict(meta, url=url)]
         else:
             # Title words are often absent from the abstract. Search across fields.
             if not re.search(r'\b(?:all|abs|ti|au|cat|id|submittedDate):', query):
@@ -47,8 +51,22 @@ def lookup(config, query):
         if str(exc).startswith('arXiv 无此论文'):
             return {'papers':[], 'mock':mock}
         raise ValueError('请检查关键词和引号，或直接输入 arXiv 编号。') from exc
-    # Rank exact titles before partial matches, retaining arXiv order otherwise.
-    sources.sort(key=lambda item: item.get('title','').casefold() != title)
+    # Prefer the latest revision of each work. Keep feed order on ties.
+    unique = {}
+    for source in sources:
+        canonical = normalize_arxiv_url(source.get('url'))
+        if not canonical or not source.get('title'):
+            continue
+        base, _, rev = canonical.rsplit('/', 1)[1].partition('v')
+        if len(rev) > 9:
+            continue
+        if base not in unique or int(rev or 0) > unique[base][0]:
+            unique[base] = int(rev or 0), source
+    words = set(re.findall(r'\w+', title))
+    def score(source):
+        name = source['title'].casefold()
+        return (name == title, title in name, len(words.intersection(re.findall(r'\w+', name))))
+    sources = sorted((pair[1] for pair in unique.values()), key=score, reverse=True)
     papers = []
     for source in sources:
         canonical = normalize_arxiv_url(source.get('url'))

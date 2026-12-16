@@ -23,6 +23,7 @@ export function resultHTML(paper, index) {
     '</div><h3><a href="' + url + '" target="_blank" rel="noopener noreferrer">' + esc(paper.title) + ' ↗</a></h3>' +
     '<p lang="en">' + esc(paper.abstract || '暂无摘要') + '</p><footer>' +
     (paper.abstract ? '<button type="button" class="subtle" data-expand aria-expanded="false">展开摘要</button>' : '') +
+    '<button type="button" data-reader="' + index + '">保存并精读</button>' +
     '<button type="button" class="study-button" data-study="' + index + '">加入对话精读 →</button></footer></article>';
 }
 
@@ -31,7 +32,7 @@ export function initializeArxiv({api, choose, current}) {
   dialog.className = 'arxiv-picker';
   dialog.setAttribute('aria-labelledby', 'arxiv-title');
   dialog.innerHTML = '<header><h2 id="arxiv-title">在 arXiv 找论文</h2><button type="button" aria-label="关闭论文检索" class="icon-button">×</button></header>' +
-    '<form><input type="search" aria-label="检索 arXiv" placeholder="英文标题、关键词、链接或编号" maxlength="240" required autocomplete="off" autofocus>' +
+    '<form><input type="search" aria-label="检索 arXiv" placeholder="标题、关键词、au:作者、链接或编号" maxlength="240" required autocomplete="off" autofocus>' +
     '<button class="primary" type="submit">查找</button></form>' +
     '<div class="arxiv-feedback" role="status"></div><div class="arxiv-results"></div>';
   document.body.append(dialog);
@@ -49,7 +50,7 @@ export function initializeArxiv({api, choose, current}) {
   }
   dialog.querySelector('header button').onclick = () => dialog.close();
   input.oninput = reset;
-  dialog.onclose = () => { if(!dialog.open && button.disabled) reset(); };
+  dialog.onclose = () => { revision++; if(!dialog.open && button.disabled) reset(); };
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if(button.disabled || !input.value.trim()) {input.focus(); return;}
@@ -77,7 +78,22 @@ export function initializeArxiv({api, choose, current}) {
       if(version === revision) {button.disabled = false; button.textContent = '查找';}
     }
   });
-  results.onclick = event => {
+  results.onclick = async event => {
+    const reader=event.target.closest('[data-reader]');
+    if(reader){
+      const url=arxivURL(papers[Number(reader.dataset.reader)]?.url || '');
+      if(!url || owner!==current())return;
+      const token=++revision;
+      reader.disabled=true;
+      status.textContent='正在从 arXiv 提取正文，关闭窗口后仍会保存到论文库…';
+      try{
+        const result=await api('/api/study-reader',{action:'fetch',url});
+        if(token===revision && dialog.open && owner===current())
+          location.assign('/papers?'+new URLSearchParams({item:owner,paper:result.paper_id,reader:1}));
+      }catch(e){if(token===revision)status.textContent=e.data?.error||'未能提取论文';}
+      finally{reader.disabled=false;}
+      return;
+    }
     const toggle = event.target.closest('[data-expand]');
     if(toggle) {
       const open = toggle.closest('article').classList.toggle('expanded');

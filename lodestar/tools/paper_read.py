@@ -41,6 +41,9 @@ def _fetch_abstract(arxiv_id: str, timeout: int) -> dict:
         raise ValueError(f"arXiv 无此论文: {arxiv_id}")
     authors = [a.findtext(f"{ATOM}name") or "" for a in entry.findall(f"{ATOM}author")]
     return {
+        "arxiv_id": entry.findtext(f"{ATOM}id", "").rsplit("/", 1)[-1],
+        "cache_hit": getattr(feed, "cache_hit", False),
+        "fetched_at": getattr(feed, "fetched_at", ""),
         "title": re.sub(r"\s+", " ", entry.findtext(f"{ATOM}title", "")).strip(),
         "authors": authors[:5],
         "date": (entry.findtext(f"{ATOM}published", "") or "")[:10],

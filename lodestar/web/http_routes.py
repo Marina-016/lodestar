@@ -54,6 +54,7 @@ ASSETS = (
     '/library.mjs',
     '/local-work.css',
     '/arxiv-picker.mjs',
+    '/study-reader.mjs',
     '/local-work.mjs',
     '/lolo-avatar.png',
     '/lolo-companion.png',
@@ -338,6 +339,9 @@ def get(handler, path, query):
 
 def post(handler, path, data):
     app = handler.server.app
+    if path == '/api/study-reader':
+        from lodestar.web import study_reader
+        return handler.respond(study_reader.handle(app, data))
     if path == '/api/arxiv-papers':
         from lodestar.web.arxiv_picker import lookup
         result = lookup(app.config, data.get('query'))

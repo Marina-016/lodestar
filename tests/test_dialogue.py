@@ -656,6 +656,19 @@ class DialogueTests(unittest.TestCase):
             self.assertIn('advance to that unfinished step',system)
             self.assertEqual(packet['conversation'],history)
 
+    def test_recent_transcript_and_active_work_are_sent_once(self):
+        from lodestar.agent.dialogue import _context_request
+        state={'working_state':[{'content':'unique_constraint'}],
+               'earlier_user_requests':[{'message_id':3,'text':'unique_question'}]}
+        packet={'conversation':[{'message_id':3,'content':'unique_question'}],
+                'conversation_cursor':{'recent_exchange':['unique_question'],'last_assistant_ending':'offer'},
+                'conversation_continuity':state}
+        body=_context_request({'message':'ok'},packet,'test')['content']
+        self.assertEqual(body.count('unique_question'),1)
+        self.assertEqual(body.count('unique_constraint'),1)
+        self.assertIn('offer',body)
+        self.assertIn('working_state',state)
+
     def test_retired_history_does_not_leave_a_stale_conversation_cursor(self):
         from lodestar.agent.evidence import answer_context
         packet=answer_context({'current_time':'2026-11-11T00:00:00Z','candidates':[],

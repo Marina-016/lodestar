@@ -1,6 +1,6 @@
 """Source-backed working state for a conversation, never personal memory."""
 import json
-from lodestar.retrieval import terms
+from lodestar.memory.assistant import recall_terms as terms
 
 KINDS = ('goal', 'constraint', 'correction', 'open_question', 'progress')
 
@@ -16,7 +16,7 @@ def _sources(conn, conversation_id, ids, after, before):
     if not isinstance(ids, list) or not ids or any(type(i) is not int or not after < i < before for i in ids):
         return []
     marks = ','.join('?' for _ in ids)
-    rows = conn.execute(f"SELECT id,role,content FROM messages WHERE conversation_id=? AND id IN ({marks}) AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>''", (conversation_id,*ids)).fetchall()
+    rows = conn.execute(f"SELECT id,role,content FROM messages WHERE conversation_id=? AND id IN ({marks}) AND coalesce(kind,'') NOT IN ('superseded','deleted','error','cancelled') AND content<>''", (conversation_id,*ids)).fetchall()
     return [dict(row) for row in rows] if len(rows) == len(set(ids)) else []
 
 
@@ -42,11 +42,12 @@ def packet(conn, conversation_id, before, after, query):
         if len(value['content']) <= budget and len(active) < 32:
             budget -= len(value['content'])
             active.append(value)
-    recent = conn.execute("SELECT id,role,content FROM messages WHERE conversation_id=? AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>'' ORDER BY id DESC LIMIT 400", (conversation_id, after, before)).fetchall()
+    recent = conn.execute("SELECT id,role,CASE WHEN role='user' THEN substr(content,1,4000) ELSE '' END AS content FROM messages WHERE conversation_id=? AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted','error','cancelled') AND content<>'' ORDER BY id DESC LIMIT 400", (conversation_id, after, before)).fetchall()
     users = [r for r in recent if r['role']=='user']
     wanted = terms(query)
     first = [dict(r) for r in conn.execute("SELECT id,role,content FROM messages WHERE conversation_id=? AND role='user' AND id>? AND id<? AND coalesce(kind,'') NOT IN ('superseded','deleted') AND content<>'' ORDER BY id LIMIT 3",(conversation_id,after,before))]
-    ranked = sorted(users[3:],key=lambda r:(-len(wanted & terms(r['content'])),-r['id']))[:6]
+    matches = [(len(wanted & terms(r['content'])),r) for r in users[3:]] if wanted else []
+    ranked = [r for hits,r in sorted(matches,key=lambda pair:-pair[0])[:6] if hits]
     # Recent explicit corrections and initial constraints survive lexical misses.
     candidates = users[:3]+first+ranked
     seen, anchors, budget = set(), [], 6500

@@ -344,27 +344,71 @@ def reference_matches(row, query):
     return bool(keys(query) & keys(cue))
 
 
-def select_rows(rows, query='', *, budget=8000, limit=20):
-    """Bound automatic recall; explicit read_memory can retrieve other facts."""
+def recall_terms(text):
+    """Share the same language-aware index for explicit and automatic recall."""
     from lodestar.retrieval import terms
-    rows = [row for row in rows if row.get('kind') != 'reference' or reference_matches(row, query)]
-    wanted = terms(query)
-    priority = {'P0': 2, 'P1': 1, 'P2': 0}
-    core = [row for row in rows if row.get('priority') == 'P0']
-    rest = [row for row in rows if row.get('priority') != 'P0']
-    ranked = sorted(core, key=lambda row: (row.get('updated_at', ''), row['id']), reverse=True)
-    ranked += sorted(rest, key=lambda row: (-len(wanted & terms(row['content'])),
-                                             -priority.get(row.get('priority'), 1),
-                                             row.get('updated_at', ''), row['id']))
-    selected, used = [], 0
-    for row in ranked:
+    keys = terms(text)
+    for part in re.findall(r'[\u4e00-\u9fff]{2,}', text):
+        keys.update(part[i:i+2] for i in range(len(part)-1))
+    keys.update(re.findall(r'\b\d{4}\.\d{4,5}\b', text))
+    return keys - {'一下','可以','之前','现在','我的','什么','怎么','需要','这个','那个','一个',
+                   '我们','是否','一下子','请问','相关','今天','最近','如何','the','about','please'}
+
+
+def select_rows(rows, query='', *, budget=8000, limit=20):
+    """Rank active, already scoped rows. Do not let unrelated notes fill the packet."""
+    wanted = recall_terms(query)
+    ranked = []
+    for row in rows:
+        if row.get('status','active') != 'active':
+            continue
+        reference = row.get('kind') == 'reference'
+        if reference and not reference_matches(row, query):
+            continue
+        hits = wanted.intersection(recall_terms(row['content']))
+        score = sum(min(10,len(k)) for k in hits)
+        rank = (row.get('priority') == 'P0', bool(hits) or reference, score,
+                row.get('priority') != 'P2', {'task':2,'project':1}.get(row.get('scope'),0),
+                row.get('updated_at',''), row['id'])
+        ranked.append((rank,row))
+    selected, seen, used, background = [], set(), 0, 0
+    for rank, row in sorted(ranked, key=lambda pair:pair[0], reverse=True):
+        if len(selected) >= limit:
+            break
+        # Preserve a small preference/task baseline even for a greeting.
+        incidental = bool(query.strip()) and not (rank[0] or rank[1])
+        if incidental and (background >= 3 or row.get('priority') == 'P2'):
+            continue
+        key = ' '.join(row['content'].split())
+        if key in seen:
+            continue
         size = len(prompt_rows([row])[0])
         if used + size <= budget:
             selected.append(row)
             used += size
-        if len(selected) == limit:
-            break
+            seen.add(key)
+            background += incidental
     return selected
+
+
+def recall_packet(conn, rows, query, item, *, budget=8000):
+    """Reserve the selected facts first. Add source windows only when they fit."""
+    selected = select_rows(rows, query, budget=budget)
+    prompts = prompt_rows(selected)
+    remaining = budget - sum(map(len, prompts))
+    if remaining >= 180:
+        windows = reconstruct_context(conn, selected, query, item_id=item['id'],
+                                      after=item.get('context_after',0), char_budget=min(4000,remaining))
+        for i, row in enumerate(selected):
+            window = windows.get(row['id'])
+            if not window:
+                continue
+            expanded = prompt_rows([row], {row['id']:window})[0]
+            cost = len(expanded) - len(prompts[i])
+            if cost <= remaining:
+                prompts[i] = expanded
+                remaining -= cost
+    return selected, prompts
 
 
 def mark_accessed(conn, rows):
@@ -382,31 +426,32 @@ def sources(conn, memory_id):
             WHERE s.memory_id=? AND coalesce(m.kind,'')<>'superseded' ORDER BY CASE s.relation WHEN 'primary' THEN 0 ELSE 1 END,s.message_id''', (memory_id,))]
 
 
-def reconstruct_context(conn, rows, query, *, char_budget=4000, max_memories=3, item_id=None):
+def reconstruct_context(conn, rows, query, *, char_budget=4000, max_memories=3, item_id=None, after=0):
     """Return compact, chronological source windows only for lexically matched cues."""
-    from lodestar.retrieval import terms
-    wanted = terms(query)
+    wanted = recall_terms(query)
     if not wanted:
         return {}
     output, used = {}, 0
     for row in rows:
-        matched = reference_matches(row, query) if row.get('kind') == 'reference' else bool(wanted & terms(row['content']))
+        matched = reference_matches(row, query) if row.get('kind') == 'reference' else bool(wanted & recall_terms(row['content']))
         if len(output) >= max_memories or not matched:
             continue
         anchor = next((source for source in sources(conn, row['id']) if source['relation'] == 'primary'), None)
-        if not anchor:
+        if not anchor or anchor['message_id'] <= after:
             continue
         # Scope grants a cue across tasks, never the raw transcript that led to it.
         if item_id is not None and anchor['item_id'] != item_id:
             continue
         before = list(reversed(list(conn.execute('''SELECT id,role,content,created_at FROM messages
-            WHERE conversation_id=? AND id<=? AND coalesce(kind,'')<>'superseded' ORDER BY id DESC LIMIT 2''',
-            (anchor['conversation_id'], anchor['message_id'])))))
-        after = list(conn.execute('''SELECT id,role,content,created_at FROM messages
-            WHERE conversation_id=? AND id>? AND coalesce(kind,'')<>'superseded' ORDER BY id LIMIT 1''',
+            WHERE conversation_id=? AND id>? AND id<=? AND coalesce(kind,'') NOT IN ('superseded','deleted','cancelled','error') ORDER BY id DESC LIMIT 2''',
+            (anchor['conversation_id'], after, anchor['message_id'])))))
+        following = list(conn.execute('''SELECT id,role,content,created_at FROM messages
+            WHERE conversation_id=? AND id>? AND coalesce(kind,'') NOT IN ('superseded','deleted','cancelled','error') ORDER BY id LIMIT 1''',
             (anchor['conversation_id'], anchor['message_id'])))
         messages = []
-        for message in before + after:
+        if not before or before[-1]['id'] != anchor['message_id']:
+            continue
+        for message in before + following:
             remaining = char_budget - used
             if remaining <= 0:
                 break

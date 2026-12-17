@@ -65,3 +65,5 @@ flowchart TD
 | 回归 | `tests/test_web_memory.py`、`tests/test_learning_context.py`、`tests/test_scope.py`、`tests/test_context_audit.py` |
 
 继续阅读：[上下文设计](context-design.md)、[项目设计](projects-design.md)。
+
+自动召回先按个人、项目和任务授权筛选，再按核心优先级、中文相邻双字与英文术语命中、范围和最近更新排序。非空查询最多补三条无关的普通偏好，非相关 P2 不进入。相同正文只注入一次。自动召回的事实和来源窗口总计最多 8000 个序列化字符；重置前的原始对话不会经来源窗口重现。

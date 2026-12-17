@@ -80,3 +80,5 @@ flowchart TD
 | 回归 | `tests/test_time_context.py`、`tests/test_dialogue.py`、`tests/test_dialogue_handoff.py`、`tests/test_paper_recommendations.py`、`tests/test_runtime_receipts.py`、`tests/test_task_handoff.py`、`tests/test_tool_failure_paths.py`、`tests/test_local_work.py`、`tests/web_followups.test.mjs` |
 
 继续阅读：[上下文设计](context-design.md)、[本地工作](local-work-assistant.md)。
+
+近期历史仅发送一次，另保留最后回复的结尾以解析简短追问。已在历史中出现的完整请求无需额外重复，工作状态与执行回执仅在交接区发送。较早请求按词组相关度补充，同时保留最初的三条约束来源。

@@ -71,14 +71,13 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 (memory.USER,)).fetchone()[0]
             query = args.get('query', '').strip()
             if query:
-                from lodestar.retrieval import terms
-                wanted = terms(query)
-                rows = sorted(rows, key=lambda r: -len(wanted & terms(r['content'])))
-                rows = [r for r in rows if wanted & terms(r['content'])]
+                wanted = assistant.recall_terms(query)
+                rows = [r for r in rows if wanted & assistant.recall_terms(r['content']) or
+                        (r['kind']=='reference' and assistant.reference_matches(r,query))]
             matched_notes = len(rows)
             memories = assistant.select_rows(rows, query, budget=12000, limit=30)
             memory_evidence = assistant.reconstruct_context(ws.conn, memories, query, char_budget=3000,
-                                                            max_memories=3, item_id=current['id'])
+                                                            max_memories=3, item_id=current['id'], after=current['context_after'])
             recall = learning.retrieve(ws.conn, memory.USER, query or None, limit=8 if query else 20)
             learning_packet = learning.model_context(recall['profiles'])
             recalled = learning_packet['profiles']
@@ -197,10 +196,9 @@ def assistant_tools(app, item, run_id, message, check_cancel, *, user_authored=T
                 'operation': args['action'],
                 'change': 'unchanged' if result.get('noop') else 'deleted' if result.get('deleted') else ('updated' if result.get('context_reset') else 'created'),
                 **{k: result[k] for k in ('revision', 'deleted') if k in result}})
-            visible = assistant.select_rows(memory.notes(ws, current, active_only=True), message)
+            visible, packet = assistant.recall_packet(ws.conn, memory.notes(ws, current, active_only=True), message, dict(current))
             assistant.mark_accessed(ws.conn, visible)
-            result['managed_memory'] = assistant.prompt_rows(visible, assistant.reconstruct_context(
-                ws.conn, visible, message, item_id=current['id']))
+            result['managed_memory'] = packet
             return result
 
     def list_tasks(args):

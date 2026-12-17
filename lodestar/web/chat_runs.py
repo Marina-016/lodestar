@@ -40,14 +40,12 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                         if not signal.is_set() and timing['first_text_ms'] is None:
                             app.append_thinking(run_id, chunk)
                     llm.on_reasoning = deliver_thinking
-            from lodestar.memory.assistant import mark_accessed, prompt_rows, reconstruct_context, select_rows
+            from lodestar.memory.assistant import mark_accessed, recall_packet
             from lodestar.web.tools import assistant_tools
             with ws.conn:
                 recall_query = message + '\n' + reference_text
-                note_rows = select_rows(memory.notes(ws, item, active_only=True), recall_query)
+                note_rows, notes = recall_packet(ws.conn, memory.notes(ws, item, active_only=True), recall_query, dict(item))
                 mark_accessed(ws.conn, note_rows)
-                note_evidence = reconstruct_context(ws.conn, note_rows, recall_query, item_id=item['id'])
-            notes = prompt_rows(note_rows, note_evidence)
             def deliver(text):
                 check_cancel()
                 if text.strip() and timing['first_text_ms'] is None:

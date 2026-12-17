@@ -358,6 +358,30 @@ class SharedMemoryTest(unittest.TestCase):
         self.assertIsInstance(evidence['message_id'], int)
         self.assertNotIn('demonstrated_implementation', tools['record_learning']['input_schema']['properties']['event']['enum'])
 
+    def test_chinese_recall_ranks_newer_matches_and_bounds_sources(self):
+        from lodestar.memory import assistant
+        rows=[dict(id=i,scope='personal',content='付费意愿训练数据'+str(i),revision=1,tier='durable',
+                   priority='P1',kind='note',updated_at=str(i),status='active') for i in range(1,6)]
+        rows.append(dict(rows[-1],id=6,status='disabled'))
+        from unittest.mock import patch
+        with patch.object(assistant,'reconstruct_context',return_value={5:{'messages':['大'*7900]}}):
+            selected, packet=assistant.recall_packet(None,rows,'怎样衡量付费意愿呢',{'id':'main'})
+        self.assertEqual(selected[0]['id'],5)
+        self.assertLessEqual(sum(map(len,packet)),8000)
+        self.assertNotIn(6,[x['id'] for x in selected])
+
+    def test_reset_blocks_original_source_even_in_same_task(self):
+        from lodestar.memory import assistant
+        self.context('main','Reset source private value')
+        with self.app.workspace() as ws:
+            cid=self.app.item(ws,'main')['conversation_id']
+            mid=ws.conn.execute("SELECT max(id) FROM messages WHERE conversation_id=? AND role='user'",(cid,)).fetchone()[0]
+        self.app.note('main',{'content':'Reset source cue','source_message_ids':[mid]})
+        with self.app.workspace() as ws:
+            rows=memory.notes(ws,self.app.item(ws,'main'),active_only=True)
+            self.assertTrue(assistant.reconstruct_context(ws.conn,rows,'Reset source',item_id='main'))
+            self.assertFalse(assistant.reconstruct_context(ws.conn,rows,'Reset source',item_id='main',after=mid))
+
     def test_automatic_recall_is_bounded_and_snapshot_matches_payload(self):
         for i in range(24):
             self.app.note('main', {'content': ('Routing preference ' if i == 23 else 'Unrelated preference ') + str(i) + 'x' * 1900})

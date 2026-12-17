@@ -588,3 +588,52 @@
 .reader-grid th:first-child{width:110px}.reader-grid table:has(th:nth-child(4)){min-width:880px}.reader-grid table:has(th:nth-child(5)){min-width:1120px}
 .reader-grid thead th{position:sticky;top:0;background:var(--surface,#fff)}
 @container paper-content (max-width:480px){.reader-intro{padding:16px}.reader-bar small{width:100%;order:-1}}
+
+/* Project dossier and revision-bound evidence */
+[data-insight],.reader-fit{overflow-wrap:anywhere;line-height:1.7;font-size:14px}
+.insight-line,.insight-actions,.insight-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.insight-line{justify-content:space-between;margin:20px 0 6px}
+.insight-line h3{margin:0;font-size:17px;letter-spacing:-.02em}
+.insight-line span{color:var(--accent);background:var(--accent-soft);border-radius:12px;padding:2px 10px;font-size:12px;font-weight:600}
+.insight-actions,.insight-filters{margin:16px 0}
+.insight-actions select{flex:1;min-width:min(230px,100%);max-width:100%;appearance:auto}
+.insight-filters{gap:6px}
+.insight-filters button{font-size:13px;border-radius:9px;padding:6px 11px;color:var(--secondary)}
+.insight-filters button[aria-pressed=true]{color:var(--accent);background:var(--accent-soft);font-weight:600}
+.insight-meta,[data-insight] small,.reader-fit small{font-size:13px;color:var(--secondary);margin:4px 0}
+[data-insight] dl{display:grid;grid-template-columns:minmax(86px,15%) 1fr;gap:12px;padding:14px 0;margin:0;border-bottom:1px solid var(--line-strong)}
+[data-insight] dl[hidden],[data-insight] form[hidden]{display:none}
+[data-insight] dt{color:var(--secondary)}[data-insight] dd{margin:0;white-space:pre-wrap}
+[data-insight] form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;margin-top:12px}
+[data-insight] form label{display:grid;gap:5px;color:var(--secondary)}
+[data-insight] textarea{resize:vertical;min-height:78px;font-size:14px;line-height:1.6}
+[data-insight] form .insight-actions{grid-column:1/-1;margin:0}
+[data-insight] details{padding:12px 0;border-bottom:1px solid var(--line-strong)}
+[data-insight] summary,.reader-fit summary{cursor:pointer;color:var(--accent)}
+[data-insight] [role=status]:not(:empty){position:sticky;bottom:10px;padding:12px;background:var(--surface);border-radius:10px;color:var(--accent)}
+.insight-card{border-top:1px solid var(--line-strong);padding-bottom:8px}
+.insight-note{white-space:pre-wrap;font-size:13px;color:var(--secondary)}
+.insight-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px}
+.insight-pair section{background:var(--surface);padding:16px 18px;border-radius:14px;min-width:0}
+.insight-pair section+section{background:var(--accent-soft)}
+.insight-pair p{font-weight:600;margin:6px 0}
+.insight-pair :is(code,q,small),.reader-fit code{display:block;margin-top:10px;white-space:pre-wrap}
+.insight-pair code{font:13px/1.7 Consolas,monospace;word-break:break-word}
+[data-insight] a,.reader-fit a{color:var(--accent);text-decoration:none}
+.reader-fit:not(:empty){border:1px solid var(--line-strong);padding:14px 18px;border-radius:14px;margin:0 0 16px}
+.reader-fit .insight-line{margin-top:0}
+.reader-fit button{margin:10px 0 0}
+
+.insight-draft{max-width:min(650px,94vw)}
+.insight-draft label{display:block}
+.insight-draft input[type=checkbox]{width:auto;margin-right:8px}
+.insight-draft small{display:block;margin-left:22px}
+.insight-draft select{display:block;appearance:auto;width:100%}
+.library-scroll.project-focus.detail-visible>:is(.library-heading,.library-tabs,.library-tools,.library-boundary,.workspace-tabs),
+.library-scroll.project-focus.detail-visible .library-layout>section:not(.library-detail){display:none}
+.library-scroll.project-focus.detail-visible .library-layout{display:block}
+.library-scroll.project-focus.detail-visible .library-detail{display:block;padding:0 0 28px;border:0}
+.library-scroll.project-focus.detail-visible .detail-back{display:inline-flex;align-items:center;min-height:36px;margin-bottom:12px;color:var(--secondary)}
+.library-scroll.project-focus:not(.detail-visible) .library-detail{display:none}
+.library-scroll.project-focus:not(.detail-visible) .library-layout{grid-template-columns:1fr}
+[data-insight] .insight-actions select{background-image:none}

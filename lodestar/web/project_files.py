@@ -25,7 +25,7 @@ def valid(path):
         and not any(s in path.lower() for s in ('credential','secret','id_rsa','private_key')))
 
 
-def preview(ws,project_id,path):
+def preview(ws,project_id,path,*,checkout=None):
     if not valid(path): raise ValueError('文件路径不允许预览或外发')
     from lodestar.web import vaults
     if vaults.info(ws,project_id):
@@ -36,13 +36,16 @@ def preview(ws,project_id,path):
     if any(p.is_symlink() or getattr(p,'is_junction',lambda:False)() for p in [target,*target.parents] if p!=base.parent):
         raise ValueError('不读取符号链接或重解析目录')
     if not target.resolve().is_relative_to(base.resolve()): raise ValueError('文件超出工作区')
-    git._run(base,'ls-files','--error-unmatch','--',path)
+    if checkout is None:
+        git._run(base,'ls-files','--error-unmatch','--',path)
+    elif checkout[0] != base or path not in checkout[1]:
+        raise ValueError('工作区或跟踪文件已变化')
     if not target.is_file() or target.stat().st_size>200000: raise ValueError('仅支持200KB以内的已跟踪 UTF-8 文本文件')
     with target.open('rb') as f: raw=f.read(200001)
     if len(raw)>200000 or b'\x00' in raw: raise ValueError('文件过大或不是文本')
     try: text=raw.decode('utf-8')
     except UnicodeDecodeError: raise ValueError('文件不是 UTF-8 文本') from None
-    return {'path':path,'digest':sha256(raw).hexdigest(),'commit_sha':git._run(base,'rev-parse','HEAD').strip(),
+    return {'path':path,'digest':sha256(raw).hexdigest(),'commit_sha':checkout[2] if checkout else git._run(base,'rev-parse','HEAD').strip(),
             'content':text[:4000],'truncated':len(text)>4000,'original_chars':len(text)}
 
 
@@ -85,10 +88,16 @@ def approved(ws,project_id,query='',limit=3):
     if not ws.conn.execute("SELECT 1 FROM sqlite_master WHERE name='web_project_files'").fetchone(): return []
     rows=[dict(r) for r in ws.conn.execute('SELECT * FROM web_project_files WHERE project_id=? AND approved=1 ORDER BY path',(project_id,))]
     wanted=terms(query)
-    rows.sort(key=lambda r:-len(wanted & terms(r['path']+' '+r['content'])))
+    from lodestar.web.project_insights import RULES, normalized
+    focus = [rule for title,(rule,_,_) in RULES.items() if title in query or rule.search(normalized(query))]
+    def relevance(row):
+        text = row['path']+' '+row['content']
+        normalized_text = normalized(text)
+        return len(wanted & terms(text)) + 4*sum(bool(rule.search(normalized_text)) for rule in focus)
+    rows.sort(key=lambda r:-relevance(r))
     output=[]
     for row in rows:
-        if wanted and not wanted & terms(row['path']+' '+row['content']): continue
+        if (wanted or focus) and not relevance(row): continue
         try: current=preview(ws,project_id,row['path'])
         except (ValueError,LookupError,OSError,git.RepositoryError): continue
         if (current['digest'],current['commit_sha'])!=(row['digest'],row['commit_sha']): continue

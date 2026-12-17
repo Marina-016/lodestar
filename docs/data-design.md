@@ -125,3 +125,5 @@
 | `engineering_revisions` | 保存工程设计文档的历史版本和修改前快照。 |
 
 精读快照 `study_snapshots` 按论文和 arXiv 版本保存本地文本、摘要哈希、生成档案及提取时间。删除论文时级联删除快照。PDF 缓存独立保留。
+
+项目档案 `project_briefs` 以项目和修订号防止旧页面覆盖。模块索引 `project_module_index` 按项目、路径和指纹复用，文件许可删除时清理。建议状态 `project_suggestion_reviews` 按项目与证据哈希隔离。

@@ -1,4 +1,5 @@
 import {escape as esc} from './markdown.mjs';
+import {readerMatch} from './project-insights.mjs';
 import {masteryStates} from './paper-study.mjs';
 
 const fields=['背景','研究问题','核心贡献','方法','实验与数据','局限','实现要点','项目适用性'];
@@ -91,6 +92,7 @@ export function mountReader(root,api,paper,item){
       <small>${esc(p.source)} · ${esc(p.coverage)} · ${p.chunks.length} 段</small>
       <button class="secondary" data-fetch>${p.source==='摘要'?'重试正文':'检查新版'}</button>
       <button class="secondary" data-compare>对比论文</button></div>
+      <div class="reader-fit"></div>
       <div class="reader-intro"><h3>研究档案</h3>
       ${r?`<small>${esc(r.model)} · 选读 ${r.count} 段 · ${Object.keys(r.findings).length}/8 项有引文，解读请核对</small>
         ${fields.filter(key=>r.findings[key]).map(key=>`<section><strong>${key}</strong>${findingHTML(current,key)}</section>`).join('')}`:
@@ -105,6 +107,7 @@ export function mountReader(root,api,paper,item){
         <input type="search" data-search aria-label="查找原文" placeholder="查找原文"></div>
       <small>按文本自动分段，公式、图表与分栏排版请核对原文。</small>
       <div class="reader-passages"></div>`;
+    readerMatch(q('.reader-fit'),api,paper.id,current.version,item);
     const abstract=sections.find(s=>s.toLowerCase()==='abstract');
     if(abstract)q('[data-section]').value=abstract;
     passages();
@@ -169,7 +172,7 @@ export function mountReader(root,api,paper,item){
   };
   root.onclick=async e=>{
     const b=e.target.closest('button');
-    if(!b||busy||b.closest('dialog'))return;
+    if(!b||busy||b.closest('dialog,.reader-fit'))return;
     try{
       if(b.hasAttribute('data-fetch'))return run('fetch');
       if(b.hasAttribute('data-generate'))return run('generate',{version:current.version,digest:current.digest,item});

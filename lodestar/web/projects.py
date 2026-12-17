@@ -13,6 +13,8 @@ def initialize(ws):
     ws.conn.executescript(VAULT_SCHEMA)
     from lodestar.web.project_files import SCHEMA as FILE_SCHEMA
     ws.conn.executescript(FILE_SCHEMA)
+    from lodestar.web.project_insights import SCHEMA as PROFILE_SCHEMA
+    ws.conn.executescript(PROFILE_SCHEMA)
     from lodestar.web.research import SCHEMA as RESEARCH_SCHEMA
     ws.conn.executescript(RESEARCH_SCHEMA)
     from lodestar.web.background import SCHEMA as BACKGROUND_SCHEMA

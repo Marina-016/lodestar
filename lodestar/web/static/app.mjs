@@ -1100,7 +1100,7 @@ if (initialQuery.has('study') && state && itemId===initialQuery.get('item')) {
 if(initialQuery.has('reading') && state){
   try{
     const data=JSON.parse(sessionStorage.getItem('lodestar-reading'));
-    if(data?.key!==initialQuery.get('reading')||data.item!==itemId||!(Math.abs(Date.now()-data.created)<1800000))
+    if(data?.key!==initialQuery.get('reading')||data.item!==itemId||(data.projectId!=null&&state.item.project_id!==data.projectId)||!(Math.abs(Date.now()-data.created)<1800000))
       toast('精读引用已过期或对话已切换，请重新选择');
     else if(appendReference(data.reference)){
       const input=$('#prompt');

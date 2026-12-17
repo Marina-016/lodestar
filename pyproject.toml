@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lodestar"
-version = "0.8.1"
+version = "0.9.0"
 description = "Lodestar（导星）— 面向 AI 从业者的个人 AI 前沿技术研究 Workspace Agent"
 requires-python = ">=3.10"
 dependencies = [

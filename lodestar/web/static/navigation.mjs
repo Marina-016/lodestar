@@ -197,6 +197,9 @@ export function revealDetail() {
   back.onclick=event=>{
     event.stopPropagation();
     hideDetail({restore:true});
+    if(location.pathname==='/projects'){
+      const url=new URL(location.href);url.searchParams.delete('project');url.searchParams.delete('panel');history.replaceState(null,'',url);
+    }
     if(location.pathname==='/papers') {
       const url=new URL(location.href);for(const key of ['paper','topic','note','clip'])url.searchParams.delete(key);history.replaceState(null,'',url);
     }

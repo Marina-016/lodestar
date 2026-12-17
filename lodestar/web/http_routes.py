@@ -55,6 +55,7 @@ ASSETS = (
     '/local-work.css',
     '/arxiv-picker.mjs',
     '/study-reader.mjs',
+    '/project-insights.mjs',
     '/local-work.mjs',
     '/lolo-avatar.png',
     '/lolo-companion.png',
@@ -339,6 +340,9 @@ def get(handler, path, query):
 
 def post(handler, path, data):
     app = handler.server.app
+    if path == '/api/project-insights':
+        from lodestar.web import project_insights
+        return handler.respond(project_insights.handle(app,data))
     if path == '/api/study-reader':
         from lodestar.web import study_reader
         return handler.respond(study_reader.handle(app, data))

@@ -1,5 +1,11 @@
 # 项目与资料
 
+## 项目档案与改进建议
+
+项目的目标、架构、数据流、指标、问题、资源限制与决策按修订号编辑，仅本地保存。模块和依赖基于授权版本前 4000 字符静态提取。刷新时复核 Git HEAD、受跟踪路径与全文指纹，仅重建变化的模块索引。符号同名仅表示可能调用。文件许可撤销时清理索引。
+
+精读页按当前对话绑定项目检查论文，项目页按最近 30 篇已关联论文的最新本地版本分析。术语匹配只生成待评估假设，排除仅摘要、参考文献与失效许可。每条展示代码行、论文原句及原文链接。成本为启发式估计，不表示实测收益。采纳、延后、忽略按项目、论文与代码版本存储，不执行修改或实验。新版本不继承旧判断。项目页保留独立实验记录与文件变更入口。交给 lolo 评估时，只把论文引文和用户勾选的档案字段放入已关联对话草稿，切换项目后拒绝接收。代码由对话工具按当前许可重新核对。
+
 ## 项目与工作目录不是同一种许可
 
 项目保存目标、说明、状态、关联任务及 Git 工作区。主对话的工作目录另外保存当前对话的读取或修改授权；建立或绑定项目不自动授予整个仓库读写、执行和外发权限。
@@ -55,7 +61,7 @@ flowchart TD
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/projects.py`、`lodestar/web/project_files.py`、`lodestar/web/vaults.py`、`lodestar/tools/project_context.py`、`lodestar/project_sources.py`、`lodestar/project_workspaces.py` |
-| 回归 | `tests/test_project_workspaces.py`、`tests/test_project_files.py`、`tests/test_project_context.py`、`tests/test_project_acceptance.py` |
+| 实现 | `lodestar/web/project_insights.py`、`lodestar/web/static/project-insights.mjs`、`lodestar/web/projects.py`、`lodestar/web/project_files.py`、`lodestar/web/vaults.py`、`lodestar/tools/project_context.py`、`lodestar/project_sources.py`、`lodestar/project_workspaces.py` |
+| 回归 | `tests/test_project_insights.py`、`tests/web_project_insights.test.mjs`、`tests/test_project_workspaces.py`、`tests/test_project_files.py`、`tests/test_project_context.py`、`tests/test_project_acceptance.py` |
 
 继续阅读：[记忆设计](memory-design.md)、[本地工作](local-work-assistant.md)。

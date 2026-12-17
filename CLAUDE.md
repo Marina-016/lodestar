@@ -1,6 +1,6 @@
 # Lodestar 开发约定
 
-以用户当前指令及 [产品规格](docs/agent-prd.md) 为产品依据；当前版本 0.8.1，面向本地单用户。模块入口见[工程导览](docs/engineering-guide.md)，日常开发见[开发约定](docs/development.md)。
+以用户当前指令及 [产品规格](docs/agent-prd.md) 为产品依据；当前版本 0.9.0，面向本地单用户。模块入口见[工程导览](docs/engineering-guide.md)，日常开发见[开发约定](docs/development.md)。
 
 ## 产品与架构
 

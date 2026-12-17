@@ -1,3 +1,4 @@
+import {mountInsights} from './project-insights.mjs';
 import {mountReader} from './study-reader.mjs';
 import { initializeArxiv } from './arxiv-picker.mjs';
 import { escape as esc, safeUrl } from './markdown.mjs';
@@ -124,7 +125,13 @@ async function openProject(id) {
     const url=new URL(location.href);
     url.searchParams.set('project',selected);
     history.replaceState(history.state,'',url);
+    $('.library-scroll').classList.remove('project-focus');
     $('#entry-detail').innerHTML=projectDetail(detail,taskName()); revealDetail();
+    mountInsights($('#entry-detail'),api,detail,contextItem);
+    if(Number(params.get('project'))===detail.id&&['profile','suggestions'].includes(params.get('panel'))){
+      $('#entry-detail').querySelector('[data-project-panel="'+params.get('panel')+'"]').click();
+      params.delete('panel');
+    }
   } catch(error) { if(selected===expected) notice(error.message); }
 }
 async function openNote(id) {
@@ -389,7 +396,7 @@ $('#paper-editor-form').onsubmit=e=>save($('#paper-editor-form'),e,async()=>{
   $('#paper-editor').close(); paperEditing=null; clearDetail(); await load(); await openPaper(result.paper.id,view); toast('论文资料已保存');
 });
 $('#entry-detail').onclick=async event=>{
-  if(event.target.closest('#paper-panel-reader'))return;
+  if(event.target.closest('#paper-panel-reader,[data-insight]'))return;
   const button=event.target.closest('button'); if(!button || pending) return;
   if(button.dataset.paperTab)return selectPaperTab($('#entry-detail'),button.dataset.paperTab);
   if(button.dataset.applyTopic){
@@ -441,6 +448,12 @@ $('#entry-detail').onclick=async event=>{
   }
   if(button.dataset.projectPanel){
     const panel=button.dataset.projectPanel;
+    const focus=['profile','suggestions'].includes(panel);
+    $('.library-scroll').classList.toggle('project-focus',focus);
+    if(focus)$('.library-scroll').scrollTop=0;
+    const projectURL=new URL(location.href);
+    if(focus)projectURL.searchParams.set('panel',panel);else projectURL.searchParams.delete('panel');
+    history.replaceState(null,'',projectURL);
     for(const tab of $('#entry-detail').querySelectorAll('[data-project-panel]'))tab.setAttribute('aria-pressed',String(tab===button));
     for(const view of $('#entry-detail').querySelectorAll('[data-project-view]'))view.hidden=view.dataset.projectView!==panel;
     return;

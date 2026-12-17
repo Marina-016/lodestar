@@ -10,7 +10,7 @@ import { quoteMarkdown } from "./quote.mjs";
 import { beginsNewChat, initializeChatBoundaryPreview } from "./timeline.mjs";
 import { visibleAnswer } from "./followups.mjs";
 import { streamDisplay, scrollFollower, patchStream } from "./stream.mjs";
-import { initializeNavigation, initializeMobileNavigation, trapFocus, initializeChatWidth, initializeAppearance, showFormError, clearFormError } from "./navigation.mjs";
+import { initializeNavigation, initializeMobileNavigation, trapFocus, showFormError, clearFormError } from "./navigation.mjs";
 import { initializeCompanion } from "./companion.mjs";
 import { mountDiagrams } from "./diagrams.mjs";
 import { impactReference } from "./impact.mjs";
@@ -23,8 +23,6 @@ import { initializeModelSettings } from './model-settings.mjs';
 import { initializeContextPanel } from './context-panel.mjs';
 import { assistantHTML, newChatDivider, userMessage, notebookReceipt, replyBody } from './message-view.mjs';
 initializeNavigation();
-initializeChatWidth();
-initializeAppearance();
 const companion = initializeCompanion({notify:toast});
 let activeStream=null, stoppingRunId=null, followupWatch=null, notebookTimer=null;
 let followScroll=null, streamViewport=null, viewportFrame=null;
@@ -1034,16 +1032,6 @@ document.addEventListener("keydown", (e) => {
     load("main");
   }
 });
-function chooseAppearanceTab(name) {
-  $('#appearance-dialog').scrollTop=0;
-  for(const tab of document.querySelectorAll('[data-appearance-tab]')) {
-    const active=tab.dataset.appearanceTab===name;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
-    document.querySelector('#'+tab.getAttribute('aria-controls')).hidden=!active;
-  }
-  $('#appearance-reset').hidden=name!=='colors';
-}
-$('#appearance-settings').addEventListener('click',()=>$('#appearance-dialog').scrollTop=0);
-for(const tab of document.querySelectorAll('[data-appearance-tab]'))tab.onclick=()=>chooseAppearanceTab(tab.dataset.appearanceTab);
 document.addEventListener('keydown',event=>{
   const tab=event.target.closest('[role="tab"]');
   if(tab&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
@@ -1061,10 +1049,10 @@ document.addEventListener('toggle',event=>{
 },true);
 $('#companion-menu [data-companion="settings"]').onclick=()=>{
   $('#companion-menu').hidden=true;$('.companion-pet').setAttribute('aria-expanded','false');
-  chooseAppearanceTab('lolo');$('#appearance-settings').click();
+  $('#settings-dialog').openPane('lolo');
 };
 
-for(const [triggerId,dialogId] of [['context','drawer'],['task-center','drawer'],['new-task','task-dialog'],['task-options','manage-dialog'],['model-settings','settings-dialog'],['thinking','settings-dialog'],['appearance-settings','appearance-dialog']]) {
+for(const [triggerId,dialogId] of [['context','drawer'],['task-center','drawer'],['new-task','task-dialog'],['task-options','manage-dialog'],['model-settings','settings-dialog'],['thinking','settings-dialog'],['appearance-settings','settings-dialog']]) {
   const trigger=$('#'+triggerId),dialog=$('#'+dialogId);
   trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls',dialogId);
   if(dialog.tagName==='DIALOG') {
@@ -1076,7 +1064,7 @@ for(const [triggerId,dialogId] of [['context','drawer'],['task-center','drawer']
 for(const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('cancel',e=>{if(dialog.querySelector('form[aria-busy="true"]'))e.preventDefault();});
   const form=dialog.querySelector('form');
-  if(!form?.onsubmit)continue;
+  if(!form?.onsubmit||form.id==='settings-form')continue;
   const submitHandler=form.onsubmit;
   form.onsubmit=async event=>{
     event.preventDefault();if(form.getAttribute('aria-busy')==='true')return;

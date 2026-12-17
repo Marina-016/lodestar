@@ -76,6 +76,7 @@ ASSETS = (
     '/sources.mjs',
     '/stream.mjs',
     '/style.css',
+    '/settings.css',
     '/term-glossary.mjs',
     '/term-help.css',
     '/term-help.mjs',
@@ -115,6 +116,8 @@ def get(handler, path, query):
         page = page.replace('__NAVIGATION__', render(path, items, query.get('item', ['main'])[0],
                     paper_page=path == '/memory' and query.get('tab', [''])[0] == 'papers'))
         page = page.replace('__SIDEBAR_REOPEN__', reopen_button())
+        page = page.replace('</head>', '<link rel="stylesheet" href="/settings.css"></head>')
+        page = page.replace('</body>', (STATIC/'settings.html').read_text(encoding='utf-8') + '</body>')
         page = page.replace('__BRAND_ICON__', BRAND_ICON)
         return handler.respond(page.encode(), mime='text/html; charset=utf-8')
     if path == '/favicon.ico':
@@ -533,6 +536,10 @@ def post(handler, path, data):
     if path == '/api/interrupt':
         from lodestar.web.interruptions import accept
         return handler.respond(accept(app,item_id,data.get('message'),data.get('key'),data.get('reference',''),data.get('run')),202)
+    if path == '/api/item-settings':
+        if 'settings' in data:
+            app.update(item_id, {'settings': data['settings']})
+        return handler.respond(app.item_settings(item_id))
     if path == '/api/models':
         return handler.respond(app.models(item_id))
     if path == '/api/model-restore':

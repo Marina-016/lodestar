@@ -9,6 +9,11 @@ export {normalizeAppearance,contrastRatio,appearanceTokens};
 export function initializeNavigation({replaceOnRefresh=false}={}) {
   initializePageRefresh({replace:replaceOnRefresh});
   initializeWorkspaceTools();
+  initializeChatWidth();
+  initializeAppearance();
+  if(!document.getElementById('lolo-companion')&&document.getElementById('pref-lolo')){
+    import('./companion.mjs').then(({initializeCompanion})=>initializeCompanion());
+  }
   applyAppearance(readAppearance());
   for(const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close',()=>clearFormError(dialog));
@@ -42,7 +47,7 @@ export function initializeNavigation({replaceOnRefresh=false}={}) {
     // Reflow text once, then move the settled content on the compositor.
     // Animating margin on a long transcript would rewrap every frame.
     const shift=before-content?.getBoundingClientRect().left;
-    if(shift && content?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if(shift && content?.animate && document.documentElement.dataset.motion!=='reduced' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       contentMotion=content.animate([{transform:`translateX(${shift}px)`},{transform:'none'}],
         {duration:180,easing:'cubic-bezier(.22,1,.36,1)'});
     }
@@ -98,8 +103,8 @@ export function initializeMobileNavigation({initialFocus='a', keyboard=true} = {
 
 
 export function initializeAppearance() {
-  const dialog=document.querySelector('#appearance-dialog'),trigger=document.querySelector('#appearance-settings');
-  if(!dialog || !trigger) return;
+  const dialog=document.querySelector('#settings-dialog'),trigger=document.querySelector('#appearance-settings');
+  if(!dialog) return;
   let current=readAppearance();
   const presets={
     accent:[['默认','default','#7357ca'],['海蓝','#0071e3'],['薄荷','#16836b'],['薰紫','#7764c0'],['暖橙','#c76932'],['玫粉','#bd577d']],
@@ -108,26 +113,28 @@ export function initializeAppearance() {
   for(const [kind,colors] of Object.entries(presets)) {
     const container=dialog.querySelector(`[data-appearance-presets="${kind}"]`);
     container.innerHTML=colors.map(([name,value])=>`<button type="button" class="appearance-swatch" data-appearance-kind="${kind}" data-color="${value}" aria-label="${kind==='accent' ? '重点色' : '气泡颜色'}：${name}" aria-pressed="false"><i aria-hidden="true"></i><span>${name}</span></button>`).join('');
+    for(const option of container.children)option.title=option.getAttribute('aria-label');
     // Use trusted script properties; this app disallows inline HTML style attributes.
     colors.forEach(([,value,swatch],index)=>{container.children[index].querySelector('i').style.backgroundColor=swatch || value;});
   }
   function update(value,persist=false) {
     current=normalizeAppearance(value);applyAppearance(current);
     for(const kind of ['accent','bubble']) {
-      const chosen=current[kind]==='default' ? (kind==='accent' ? '#0071e3' : '#f5f5f7') : current[kind];
+      const chosen=current[kind]==='default' ? (kind==='accent' ? '#7357ca' : '#f5f5f7') : current[kind];
       dialog.querySelector(`#appearance-${kind}`).value=chosen;
       dialog.querySelector(`[data-appearance-value="${kind}"]`).textContent=current[kind]==='default' ? '默认' : chosen.toUpperCase();
       for(const button of dialog.querySelectorAll(`[data-appearance-kind="${kind}"]`)) button.setAttribute('aria-pressed',String(button.dataset.color===current[kind]));
     }
-    if(persist) {try {localStorage.setItem(APPEARANCE_KEY,JSON.stringify(current));} catch {}}
+    if(persist) {try {localStorage.setItem(APPEARANCE_KEY,JSON.stringify(current));}
+      catch {dialog.querySelector('#pref-hint').textContent='无法保存，仅本次生效';}}
   }
   dialog.addEventListener('click',event=>{
     const button=event.target.closest('[data-appearance-kind]');
     if(button) update({...current,[button.dataset.appearanceKind]:button.dataset.color},true);
   });
   for(const kind of ['accent','bubble']) dialog.querySelector(`#appearance-${kind}`).addEventListener('input',event=>update({...current,[kind]:event.target.value},true));
-  dialog.querySelector('#appearance-reset').onclick=()=>update({},true);
-  trigger.onclick=()=>{update(readAppearance());dialog.showModal();};
+  dialog.querySelector('#appearance-reset').onclick=e=>update({...current,[e.currentTarget.dataset.kind]:'default'},true);
+  if(trigger)trigger.onclick=()=>dialog.openPane('theme');
   window.addEventListener('storage',event=>{
     if(event.key===APPEARANCE_KEY || event.key===null) update(readAppearance());
   });

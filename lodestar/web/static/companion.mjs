@@ -23,8 +23,8 @@ export function companionSize(preferred, width, rail, height) {
 }
 export function initializeCompanion({notify = () => {}} = {}) {
   const root = document.querySelector('#lolo-companion');
-  if (!root) return {status() {}};
-  const pet = root.querySelector('.companion-pet'), menu = root.querySelector('.companion-menu');
+  if (!document.querySelector('#companion-visible')) return {status() {}};
+  const pet = root?.querySelector('.companion-pet'), menu = root?.querySelector('.companion-menu');
   const toggle = document.querySelector('#companion-visible');
   const sizeControl = document.querySelector('#companion-size'), autoSize = document.querySelector('#companion-auto-size');
   const motion = document.querySelector('#companion-motion'), sizeLabel = document.querySelector('#companion-size-value');
@@ -40,6 +40,7 @@ export function initializeCompanion({notify = () => {}} = {}) {
   }
   function save() {try {localStorage.setItem(KEY, JSON.stringify(preference));} catch {}}
   function closeMenu(focus = false) {
+    if(!menu)return;
     menu.hidden = true; pet.setAttribute('aria-expanded', 'false');
     if (focus) pet.focus({preventScroll: true});
   }
@@ -71,6 +72,9 @@ export function initializeCompanion({notify = () => {}} = {}) {
     sizeLabel.textContent = preference.size === 'auto' ? '自动适应留白' : `${preference.size} px`;
     motion.checked = preference.motion;
     skin.value = preference.skin;
+    document.querySelector('#pref-size').hidden=autoSize.checked;
+    document.querySelector('.pref-pet').dataset.skin=preference.skin;
+    if(!root)return;
     root.dataset.skin = preference.skin;
     root.classList.toggle('motion-off', !preference.motion);
     const area = bounds(), point = preference.position;
@@ -89,6 +93,7 @@ export function initializeCompanion({notify = () => {}} = {}) {
   function visibility(value) {
     preference.visible = value; save(); layout();
   }
+  if(root){
   pet.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !event.isPrimary) return;
     const rect = root.getBoundingClientRect();
@@ -134,7 +139,12 @@ export function initializeCompanion({notify = () => {}} = {}) {
   root.querySelector('[data-companion="compose"]').onclick = () => {closeMenu(); document.querySelector('#prompt').focus({preventScroll: true});};
   root.querySelector('[data-companion="reset"]').onclick = () => {reset(); pet.focus({preventScroll: true});};
   root.querySelector('[data-companion="hide"]').onclick = () => {visibility(false); document.querySelector('#appearance-settings').focus({preventScroll: true});};
-  document.querySelector('#companion-reset').onclick = reset;
+  }
+  document.querySelector('#companion-reset').onclick = ()=>{
+    reset();
+    const status=document.querySelector('#companion-status');
+    status.hidden=false;status.textContent='已恢复默认位置';
+  };
   toggle.addEventListener('change', () => visibility(toggle.checked));
   sizeControl.addEventListener('input', () => {preference.size = Number(sizeControl.value); save(); layout();});
   autoSize.addEventListener('change', () => {preference.size = autoSize.checked ? 'auto' : Number(sizeControl.value); save(); layout();});
@@ -161,11 +171,12 @@ export function initializeCompanion({notify = () => {}} = {}) {
   }
   document.querySelector('#companion-desktop').onclick = event => desktop('show',event.currentTarget);
   document.querySelector('#companion-web').onclick = event => desktop('stop',event.currentTarget);
+  window.addEventListener('storage', event => {if (event.key === KEY || event.key === null) {preference = read(); layout();}});
+  if(!root){layout();return {status(){}};}
   document.addEventListener('pointerdown', event => {if (!root.contains(event.target)) closeMenu();});
   document.addEventListener('focusin', event => {if (!root.contains(event.target)) closeMenu();});
   document.addEventListener('visibilitychange', () => {root.classList.toggle('is-paused', document.hidden); if (document.hidden) closeMenu();});
   window.addEventListener('resize', schedule);
-  window.addEventListener('storage', event => {if (event.key === KEY || event.key === null) {preference = read(); layout();}});
   const observer = new ResizeObserver(schedule);
   observer.observe(document.querySelector('main')); observer.observe(document.querySelector('#composer'));
   // Sidebar/reading width preferences may change without a window resize.

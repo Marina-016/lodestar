@@ -1280,10 +1280,10 @@ body dialog.workspace-dialog select{width:auto;margin:0}
   color-scheme:dark;color:#ecebf2;background:#19191e;
   --canvas:#19191e;--paper:#202026;--surface:#26262e;--hover:#33333e;--ink:#ecebf2;--secondary:#cfcedb;--muted:#a8a8b8;--tertiary:#9999ad;
   --line:#ffffff15;--line-strong:#ffffff28;
-  --accent:#b9a6ff!important;--accent-soft:#ac95ff1c!important;--accent-line:#b39bff50!important;--focus-border:#b39bff88!important;
+  --accent:var(--custom-dark-accent,#b9a6ff)!important;--accent-soft:color-mix(in srgb,var(--accent) 11%,transparent)!important;--accent-line:color-mix(in srgb,var(--accent) 30%,transparent)!important;--focus-border:color-mix(in srgb,var(--accent) 55%,transparent)!important;
   --nav-active-ink:var(--accent)!important;--nav-active-bg:#33303f!important;
-  --user-bubble-bg:#39334f!important;--user-bubble-ink:#f4f1ff!important;
-  --primary-bg:#bbaaff!important;--primary-fg:#201934!important;--primary-hover:#d5caff!important;
+  --user-bubble-bg:var(--custom-dark-bubble,#39334f)!important;--user-bubble-ink:var(--custom-dark-bubble-ink,#f4f1ff)!important;
+  --primary-bg:var(--accent)!important;--primary-fg:#201934!important;--primary-hover:color-mix(in srgb,var(--accent) 80%,white)!important;
   --source-bg:#302e3b!important;--source-host:#cec9e1!important;--source-hover-bg:#39374a!important;--source-hover-ink:#e6deff!important;
   --table-head-bg:var(--surface)!important;--table-head-ink:var(--ink)!important;--continue-ink:#cabaff!important
 }

@@ -254,6 +254,21 @@ class WebTest(unittest.TestCase):
         self.assertIn('web_context', inspected['metadata'])
         self.assertIn('EVIDENCE_BODY_', json.dumps(inspected, ensure_ascii=False))
 
+    def test_settings_panel_exposes_only_active_item_and_uses_configured_diandian_models(self):
+        task = self.app.create('实验对话')
+        self.app.update(task,{'settings':{'enabled':False}})
+        result = self.app.item_settings(task)
+        self.assertFalse(result['enabled'])
+        self.assertEqual(set(result['item']),{'name','id','settings'})
+        self.assertTrue(self.app.item_settings('main')['enabled'])
+        self.assertFalse({'messages','notes','learning','run','items'} & result.keys())
+        from dataclasses import replace
+        from unittest.mock import Mock
+        self.app.config = replace(self.app.config,llm_provider='diandian',model='dots3-note-prev')
+        self.app.llm_factory = Mock(side_effect=AssertionError('no remote directory'))
+        self.assertIn('dots3-note-prev',self.app.models('main')['models'])
+        self.app.llm_factory.assert_not_called()
+
     def test_per_task_settings_and_custom_profile(self):
         a=self.app.create('A')
         self.app.update(a,{'settings':{'model':'another-model','profile':'custom','thinking':'off','enabled':False}})

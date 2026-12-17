@@ -103,23 +103,137 @@ export function initializeWorkspaceTools(){
     e.preventDefault();
     if(search.open)search.close();else trigger.click();
   });
-  const settings=createDialog('设置','<header><strong>设置</strong><button aria-label="关闭" data-dismiss>×</button></header><section><label>界面主题<select><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></label><button data-more="appearance">外观与 lolo　›</button><button data-more="model">模型与对话设置　›</button></section>');
-  const theme=settings.querySelector('select');
-  const appearance=globalThis.LodestarAppearance;
-  document.querySelector('#workspace-settings').onclick=()=>{
-    theme.value=appearance.readTheme();
-    settings.showModal();
+  initializePreferences();
+}
+
+export function settingsItem(search, stored) {
+  return new URLSearchParams(search).get('item') || stored || 'main';
+}
+
+function initializePreferences(){
+  const dialog=document.getElementById('settings-dialog');
+  if(!dialog)return;
+  const q=selector=>dialog.querySelector(selector);
+  const tabs=[...dialog.querySelectorAll('[data-pane]')];
+  const nav=q('.pref-nav'), appearance=globalThis.LodestarAppearance;
+  const motion=q('#pref-motion');
+  const opener=document.querySelector('#workspace-settings');
+  const busy=()=>q('form').getAttribute('aria-busy')==='true';
+  let generation=0;
+  function sync(){
+    for(const b of dialog.querySelectorAll('[data-theme-value]')){
+      b.setAttribute('aria-pressed',String(b.dataset.themeValue===appearance.readTheme()));
+    }
+    motion.checked=document.documentElement.dataset.motion==='reduced';
+  }
+  function store(key,value){
+    try{localStorage.setItem(key,value);}
+    catch{q('#pref-hint').textContent='无法保存，仅本次生效';}
+  }
+  for(const button of dialog.querySelectorAll('[data-theme-value]'))button.onclick=()=>{
+    store('lodestar-theme',button.dataset.themeValue);
+    appearance.applyTheme(button.dataset.themeValue);
+    for(const b of dialog.querySelectorAll('[data-theme-value]'))b.setAttribute('aria-pressed',String(b===button));
   };
-  theme.onchange=()=>{
-    try{localStorage.setItem('lodestar-theme',theme.value);}catch{}
-    appearance.applyTheme(theme.value);
+  motion.onchange=()=>{
+    const mode=motion.checked?'reduced':'system';
+    document.documentElement.dataset.motion=mode;store('lodestar-motion',mode);
   };
-  for(const button of settings.querySelectorAll('[data-more]'))button.onclick=()=>{
-    const target=document.querySelector('#'+button.dataset.more+'-settings');
-    settings.close();
-    if(target){
-      if(document.querySelector('#sidebar.open'))document.querySelector('#menu').click();
-      target.click();
-    }else location.assign('/?settings='+button.dataset.more);
+  const compact=matchMedia('(max-width: 680px)');
+  const orientation=()=>nav.setAttribute('aria-orientation',compact.matches?'horizontal':'vertical');
+  orientation();compact.addEventListener('change',orientation);
+  window.addEventListener('storage',()=>{if(dialog.open)sync();});
+  dialog.addEventListener('cancel',e=>{if(busy())e.preventDefault();});
+  const unsaved=q('#pref-unsaved');
+  const form=q('#settings-form');
+  const dirty=()=>{dialog.pendingModel=true;};
+  form.addEventListener('input',dirty);
+  form.addEventListener('change',dirty);
+  form.addEventListener('click',e=>{if(e.target.closest('[data-reasoning]'))dirty();});
+  unsaved.onclick=()=>open('model');
+  dialog.addEventListener('close',()=>{
+    dialog.pendingModel=false;
+    generation++;dialog.modelReady=false;
+    opener.setAttribute('aria-expanded','false');
+  });
+  dialog.addEventListener('click',e=>{
+    if(busy())return;
+    if(e.target.closest('[data-pref-close]'))dialog.close();
+    if(e.target===dialog){
+      const r=dialog.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
+    }
+  });
+  async function enterModel(focus){
+    if(dialog.modelReady)return;
+    dialog.modelReady=true;
+    const revision=++generation;
+    const loading=q('#pref-loading');
+    loading.hidden=false;loading.textContent='正在读取对话设置…';
+    q('form').hidden=true;q('#pref-save').disabled=true;
+    try{
+      if(!document.querySelector('#model-settings')){
+        const [{initializeModelSettings},{apiClient}]=await Promise.all([import('./model-settings.mjs'),import('./ui.mjs')]);
+        const api=apiClient('无法读取模型设置');
+        let stored;
+        try{stored=localStorage.getItem('lodestar-item');}catch{}
+        const item=settingsItem(location.search,stored);
+        const state=await api('/api/item-settings',{item});
+        if(revision!==generation||!dialog.open)return;
+        initializeModelSettings({api,getState:()=>state,getItemId:()=>item,isBusy:()=>false,
+          applySettings:value=>Object.assign(state,value),reload:async()=>{},notify:()=>{}});
+      }
+      if(!dialog.loadModel?.(focus))throw new Error('当前对话尚未就绪，请稍后重试。');
+      loading.hidden=true;q('form').hidden=false;q('#pref-save').disabled=false;
+      if(focus==='reasoning')q('#reasoning-options button[aria-pressed="true"]')?.focus();
+    }catch(error){
+      dialog.modelReady=false;
+      loading.textContent=error.message+' ';
+      const retry=document.createElement('button');retry.type='button';retry.className='secondary';
+      retry.textContent='重试';retry.onclick=()=>enterModel(focus);loading.append(retry);
+    }
+  }
+  function open(name='theme',focus){
+    if(busy())return;
+    const active=tabs.find(tab=>tab.dataset.pane===name)||tabs[0];
+    const model=name==='model';
+    if(!dialog.open)sync();
+    for(const tab of tabs){
+      tab.setAttribute('aria-selected',String(tab===active));
+      tab.tabIndex=tab===active?0:-1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden=tab!==active;
+    }
+    q('#settings-title').textContent=active.textContent;
+    q('#appearance-reset').hidden=!['theme','chat'].includes(name);
+    q('#appearance-reset').textContent=name==='theme'?'恢复默认重点色':'恢复默认气泡';
+    q('#appearance-reset').dataset.kind=name==='theme'?'accent':'bubble';
+    q('#pref-save').hidden=q('#pref-cancel').hidden=!model;
+    q('#pref-done').hidden=model;
+    unsaved.hidden=model||!dialog.pendingModel;
+    q('#pref-hint').hidden=!unsaved.hidden;
+    q('#pref-hint').textContent=model?'保存后下一轮生效':'自动保存在此浏览器';
+    q('.form-feedback').hidden=true;
+    dialog.dataset.pane=name;
+    if(!dialog.open)dialog.showModal();
+    opener.setAttribute('aria-expanded','true');
+    q('.pref-scroll').scrollTop=0;
+    active.focus({preventScroll:true});
+    if(model)enterModel(focus);
+  }
+  dialog.openPane=open;
+  opener.setAttribute('aria-controls',dialog.id);
+  opener.setAttribute('aria-expanded','false');
+  opener.onclick=()=>open();
+  document.addEventListener('keydown',e=>{
+    if(e.key!==','||!(e.ctrlKey||e.metaKey)||e.isComposing||e.altKey||document.querySelector('dialog[open]'))return;
+    e.preventDefault();open();
+  });
+  for(const tab of tabs)tab.onclick=()=>open(tab.dataset.pane);
+  nav.onkeydown=e=>{
+    if(!e.target.matches('[data-pane]'))return;
+    const i=tabs.indexOf(e.target);
+    const next={Home:0,End:tabs.length-1,ArrowRight:i+1,ArrowLeft:i-1,ArrowDown:i+1,ArrowUp:i-1}[e.key];
+    if(next===undefined)return;
+    e.stopPropagation();e.preventDefault();tabs[(next+tabs.length)%tabs.length].click();
   };
 }

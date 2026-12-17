@@ -80,3 +80,21 @@ test('narrow details and standalone paper pages restore the list position',()=>{
   assert.equal(focused,true);assert.equal(returned,'http://localhost/papers?item=main');
  }
 });
+
+import {settingsItem} from '../lodestar/web/static/workspace.mjs';
+test('model settings prefer the page task and use the last task as a fallback',()=>{
+  assert.equal(settingsItem('?item=research','stale'),'research');
+  assert.equal(settingsItem('?project=2','saved'),'saved');
+  assert.equal(settingsItem('',null),'main');
+});
+test('saved dark accent and motion are restored before page paint',()=>{
+  const dataset={}, colors=new Map();
+  const store={'lodestar-theme':'dark','lodestar-motion':'reduced',
+    'lodestar-appearance':JSON.stringify({accent:'#123456',bubble:'#253950'})};
+  const context={localStorage:{getItem:key=>store[key]},document:{documentElement:{dataset,
+    style:{setProperty:(k,v)=>colors.set(k,v)},classList:{toggle(){}}}}};
+  vm.runInNewContext(bootstrap,context);
+  assert.equal(dataset.motion,'reduced');
+  assert.equal(colors.get('--custom-dark-bubble'),'#253950');
+  assert.ok(context.LodestarAppearance.contrastRatio(colors.get('--custom-dark-accent'),'#33333e')>=4.5);
+});

@@ -236,6 +236,19 @@ class WebApp:
             return {'message_id': message_id,
                     'messages': [self._message_view(row) for row in reversed(rows)]}
 
+    def item_settings(self, item_id):
+        # Settings opened outside chat need no messages, notebooks or memory.
+        with self.workspace() as ws:
+            item = self.item(ws, item_id)
+            cfg = self.config_for(item)
+            last = ws.conn.execute('SELECT config,result FROM web_runs WHERE item_id=? ORDER BY rowid DESC LIMIT 1',
+                                   (item_id,)).fetchone()
+            selection = model_health.view(ws.conn,cfg,[cfg.model,*cfg.model_profiles.values()],last_run=last)
+            return {'item': {k:item[k] for k in ('id','name','settings')},
+                    'models':selection['models'], 'model_selection':selection,
+                    'configuration':snapshot(cfg), 'enabled':not cfg.model_calls_disabled,
+                    'reasoning':reasoning_choices(cfg,include_current=True)}
+
     def state(self, item_id='main', *, compact=False):
         with self.workspace() as ws, ws.conn:
             item = self.item(ws, item_id)
@@ -273,7 +286,10 @@ class WebApp:
         with self.workspace() as ws:
             cfg = self.config_for(self.item(ws, item_id))
         with self.lock:
-            if self.catalog_cache and time.monotonic() - self.catalog_cache[0] < 60:
+            if cfg.llm_provider == 'diandian':
+                # This endpoint supports completions but has no model directory.
+                ids = [cfg.model, *cfg.model_profiles.values()]
+            elif self.catalog_cache and time.monotonic() - self.catalog_cache[0] < 60:
                 ids = self.catalog_cache[1]
             else:
                 client = self.llm_factory(replace(cfg, model_calls_disabled=False))

@@ -51,7 +51,23 @@ function readAppearance() {
   catch {return normalizeAppearance({});}
 }
 function applyAppearance(value) {
-  for(const [name,color] of Object.entries(appearanceTokens(value))) document.documentElement.style.setProperty(name,color);
+  const prefs=normalizeAppearance(value),tokens=appearanceTokens(prefs);
+  const root=document.documentElement;
+  if(prefs.accent!=='default'){
+    const parts=[1,3,5].map(i=>parseInt(prefs.accent.slice(i,i+2),16));
+    let light=prefs.accent;
+    for(let step=1;step<=20&&contrastRatio(light,'#33333e')<4.5;step++)
+      light='#'+parts.map(v=>Math.round(v+(255-v)*step/20).toString(16).padStart(2,'0')).join('');
+    tokens['--custom-dark-accent']=light;
+  }else root.style.removeProperty?.('--custom-dark-accent');
+  if(prefs.bubble!=='default'){
+    tokens['--custom-dark-bubble']=prefs.bubble;
+    tokens['--custom-dark-bubble-ink']=foreground(prefs.bubble);
+  }else{
+    root.style.removeProperty?.('--custom-dark-bubble');
+    root.style.removeProperty?.('--custom-dark-bubble-ink');
+  }
+  for(const [name,color] of Object.entries(tokens)) root.style.setProperty(name,color);
 }
 
 function readTheme(){
@@ -70,12 +86,14 @@ function applyTheme(value){
   }
   if(typeof document!=='undefined') {
     const appearance=root.LodestarAppearance;
+    try {document.documentElement.dataset.motion=localStorage.getItem('lodestar-motion')==='reduced'?'reduced':'system';} catch {}
     appearance.applyTheme(appearance.readTheme());
     appearance.applyAppearance(appearance.readAppearance());
     root.matchMedia?.('(prefers-color-scheme:dark)').addEventListener('change',()=>appearance.applyTheme(appearance.readTheme()));
     root.addEventListener?.('storage',e=>{
-      if(e.key==='lodestar-theme')appearance.applyTheme(appearance.readTheme());
-      if(e.key===appearance.APPEARANCE_KEY)appearance.applyAppearance(appearance.readAppearance());
+      if(e.key==='lodestar-motion'||e.key===null)document.documentElement.dataset.motion=e.newValue==='reduced'?'reduced':'system';
+      if(e.key==='lodestar-theme'||e.key===null)appearance.applyTheme(appearance.readTheme());
+      if(e.key===appearance.APPEARANCE_KEY||e.key===null)appearance.applyAppearance(appearance.readAppearance());
     });
     try {document.documentElement.classList.toggle('sidebar-collapsed',localStorage.getItem('lodestar-sidebar-collapsed')==='true');} catch {}
   }

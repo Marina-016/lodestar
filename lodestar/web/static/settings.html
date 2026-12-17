@@ -1,0 +1,68 @@
+<dialog id="settings-dialog" class="preferences" aria-labelledby="preferences-title">
+  <aside class="pref-side">
+    <h2 id="preferences-title">设置</h2>
+    <div class="pref-nav" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+      <button type="button" role="tab" id="pref-tab-theme" aria-controls="pref-theme" aria-selected="true" data-pane="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M8 21h8M12 18v3M3 8h18"/></svg>外观</button>
+      <button type="button" role="tab" id="pref-tab-chat" aria-controls="pref-chat" aria-selected="false" tabindex="-1" data-pane="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18a3 3 0 0 1-2-3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H9l-5 3zM8 9h8m-8 4h5"/></svg>聊天样式</button>
+      <button type="button" role="tab" id="pref-tab-model" aria-controls="pref-model" aria-selected="false" tabindex="-1" data-pane="model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7.5 12 13l10-5.5L12 2ZM2 12l10 5.5L22 12M2 16.5 12 22l10-5.5"/></svg>模型与推理</button>
+      <button type="button" role="tab" id="pref-tab-lolo" aria-controls="pref-lolo" aria-selected="false" tabindex="-1" data-pane="lolo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10 5 3l5 3h4l5-3 1 7a8.5 8.5 0 1 1-16 0ZM9 12v1m6-1v1m-4 3h2"/></svg>小 lolo</button>
+    </div>
+    <div class="pref-brand"><img src="__BRAND_ICON__" alt="" width="22" height="22">Lodestar</div>
+  </aside>
+  <div class="pref-main">
+    <header class="pref-heading"><h2 id="settings-title">外观</h2><button class="pref-close" type="button" aria-label="关闭设置" data-pref-close><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+    <div class="pref-scroll">
+      <section id="pref-theme" role="tabpanel" aria-labelledby="pref-tab-theme">
+        <h3>界面主题</h3>
+        <div class="theme-grid" role="group" aria-label="界面主题">
+          <button type="button" data-theme-value="light" aria-pressed="false"><span class="theme-mini" aria-hidden="true"><i></i><i></i></span><span>浅色</span></button>
+          <button type="button" data-theme-value="dark" aria-pressed="false"><span class="theme-mini" aria-hidden="true"><i></i><i></i></span><span>深色</span></button>
+          <button type="button" data-theme-value="system" aria-pressed="false"><span class="theme-mini" aria-hidden="true"><i></i><i></i></span><span>跟随系统</span></button>
+        </div>
+        <div class="pref-group"><div class="pref-line"><h3>重点色</h3><output data-appearance-value="accent"></output></div>
+          <div class="pref-palette"><div class="appearance-swatches" data-appearance-presets="accent"></div><label class="pref-color" title="自定义重点色"><input id="appearance-accent" type="color" value="#7357ca" aria-label="自定义重点色"><span aria-hidden="true">+</span></label></div>
+        </div>
+        <label class="pref-line pref-group" for="pref-motion"><span><strong>减少动态效果</strong><small>简化页面切换和弹窗动画</small></span><input type="checkbox" id="pref-motion" role="switch"></label>
+      </section>
+      <section id="pref-chat" role="tabpanel" aria-labelledby="pref-tab-chat" hidden>
+        <div class="pref-example" aria-label="聊天样式预览"><span>预览</span><div class="sample-user">这篇论文的核心思路是什么？</div><div class="sample-answer"><img src="/lolo-avatar.png" loading="lazy" alt="">我们从一个简单的例子开始。</div></div>
+        <label class="pref-line pref-group" for="chat-width"><span><strong>对话宽度</strong><small>同时调整正文和输入框</small></span>
+          <select id="chat-width" aria-label="对话宽度"><option value="compact">紧凑</option><option value="standard" selected>标准</option><option value="wide">宽屏</option></select>
+        </label>
+        <div class="pref-group"><div class="pref-line"><h3>我的消息气泡</h3><output data-appearance-value="bubble"></output></div>
+          <div class="pref-palette"><div class="appearance-swatches" data-appearance-presets="bubble"></div><label class="pref-color" title="自定义气泡颜色"><input id="appearance-bubble" type="color" value="#f5f5f7" aria-label="自定义气泡颜色"><span aria-hidden="true">+</span></label></div>
+        </div>
+      </section>
+      <section id="pref-model" role="tabpanel" aria-labelledby="pref-tab-model" hidden>
+        <div id="pref-loading" role="status">正在读取对话设置…</div>
+        <form id="settings-form" hidden>
+          <div class="pref-scope">当前对话 <strong id="settings-space"></strong></div>
+          <label for="model-select" class="pref-label">使用模型</label>
+          <select id="model-select" aria-describedby="catalog-status"></select>
+          <input id="model-id" aria-label="自定义模型 ID" maxlength="200" placeholder="输入模型 ID" hidden>
+          <p class="fineprint" id="catalog-status" role="status"></p>
+          <details class="model-unavailable" id="hidden-models" hidden></details>
+          <div class="pref-group"><h3>推理强度</h3>
+            <select id="reasoning-setting" aria-label="推理强度" hidden></select>
+            <div id="reasoning-options" class="reasoning-options" role="group" aria-label="推理强度" aria-describedby="reasoning-note"></div><p class="fineprint" id="reasoning-note"></p>
+          </div>
+          <label class="pref-line pref-group" for="enabled-setting"><span><strong>启用模型调用</strong><small>关闭后保留记录，暂停发送新问题</small></span><input type="checkbox" role="switch" id="enabled-setting"></label>
+        </form>
+      </section>
+      <section id="pref-lolo" role="tabpanel" aria-labelledby="pref-tab-lolo" hidden>
+        <div class="pet-preview"><div class="pref-pet" aria-hidden="true"></div><div><h3>小 lolo</h3><small>在对话页拖动换位置，点击打开菜单</small></div></div>
+        <label class="pref-line pet-visibility"><strong>在对话页显示</strong><input id="companion-visible" type="checkbox" role="switch" checked></label>
+        <label class="pref-line"><strong>装扮</strong><select id="companion-skin"><option value="maid">浅紫女仆装</option><option value="pajamas">紫色睡衣</option></select></label>
+        <label class="pref-line"><strong>自动适应留白</strong><input type="checkbox" id="companion-auto-size" role="switch" checked></label>
+        <div id="pref-size"><label class="pref-line" for="companion-size">角色大小 <output id="companion-size-value"></output></label><input type="range" id="companion-size" min="64" max="240" step="4" value="164" disabled aria-label="小 lolo 大小"></div>
+        <label class="pref-line"><strong>晃动和招手动画</strong><input type="checkbox" id="companion-motion" role="switch" checked></label>
+        <div class="pref-group"><div class="pref-line"><span><strong>桌面陪伴</strong><small>关闭网页后仍会显示，右键可退出</small></span></div>
+          <div class="pet-actions"><button type="button" class="secondary" id="companion-desktop">放到桌面</button><button type="button" class="secondary" id="companion-web">收回页面</button><button type="button" id="companion-reset">重置位置</button></div>
+          <div id="companion-status" role="status" hidden></div>
+        </div>
+      </section>
+      <div class="form-feedback" role="alert" hidden tabindex="-1"></div>
+    </div>
+    <footer class="pref-footer"><button id="pref-unsaved" type="button" hidden>模型更改待保存</button><span id="pref-hint" role="status">自动保存在此浏览器</span><button type="button" id="appearance-reset">恢复默认配色</button><button type="button" id="pref-done" class="primary" data-pref-close>完成</button><button type="button" class="secondary" id="pref-cancel" data-pref-close hidden>取消</button><button id="pref-save" form="settings-form" type="submit" class="primary" hidden>保存设置</button></footer>
+  </div>
+</dialog>

@@ -22,7 +22,8 @@ from lodestar.web.server import WebApp, make_server
 class EngineeringTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.base = Path(self.temp.name)
+        # Match EngineeringStore's canonical paths even when TEMP uses an 8.3 alias.
+        self.base = Path(self.temp.name).resolve(strict=True)
         self.root = self.base / 'repo' / 'docs'
         self.root.mkdir(parents=True)
         (self.root / 'harness.md').write_text('# Harness\n\n原生工具循环\n', encoding='utf-8')
@@ -253,8 +254,10 @@ class EngineeringPackageTest(unittest.TestCase):
             shutil.copytree(repo / 'docs', source)
             rebuilt = root / 'empty'
             rebuilt.mkdir()
-            subprocess.run([sys.executable, '-I', '-S', '-B', str(source / 'rebuild.py'),
-                            '--out', str(rebuilt)], cwd=root, check=True, capture_output=True)
+            result = subprocess.run([sys.executable, '-I', '-S', '-B', str(source / 'rebuild.py'),
+                                     '--out', str(rebuilt)], cwd=root, capture_output=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('已重建', result.stdout)
             inventory = engineering_source.source_inventory(repo)
             assets = engineering_source.load_build_index(source)['build_assets']
             data = rebuilt / 'lodestar/data'
@@ -277,8 +280,17 @@ class EngineeringPackageTest(unittest.TestCase):
             draft = spec.read_text(encoding='utf-8').replace(f'"max_interval": {original_limit}', f'"max_interval": {test_limit}')
             spec.write_text(draft, encoding='utf-8')
             changed = root / 'changed'
-            subprocess.run([sys.executable, '-I', '-S', '-B', str(source / 'rebuild.py'),
-                            '--out', str(changed)], cwd=root, check=True, capture_output=True)
+            # Reproduce Windows CI's redirected output even on UTF-8 hosts.
+            legacy_pipe = (
+                "import runpy, sys; sys.stdout.reconfigure(encoding='cp1252'); "
+                "sys.stderr.reconfigure(encoding='cp1252'); sys.argv = sys.argv[1:]; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
+            result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', legacy_pipe,
+                                     str(source / 'rebuild.py'), '--out', str(changed)],
+                                    cwd=root, capture_output=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('已重建', result.stdout)
             runner = (
                 'import sys; sys.path.insert(0, sys.argv[1]); '
                 'from lodestar.web.agenda_recurrence import normalize, MAX_INTERVAL; '

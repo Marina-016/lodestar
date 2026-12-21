@@ -48,4 +48,9 @@ def main():
 
 
 if __name__ == '__main__':
+    # Isolated Python ignores PYTHONIOENCODING. Windows pipes can default to
+    # a legacy code page even when the console supports Chinese.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty():
+            stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     main()

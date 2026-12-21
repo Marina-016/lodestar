@@ -39,6 +39,7 @@ python scripts/preflight_public_release.py
 | --- | --- |
 | 应用运行 | Python 服务与随包静态资源 |
 | 前端回归 | Node 测试脚本 |
+| Windows 持续集成 | Python 默认使用 UTF-8，确保中文检查结果可写入日志。隔离执行的重建脚本独立处理输出编码。 |
 | 更新 Mermaid 或 KaTeX 产物 | `npm ci` 后执行 `npm run build:diagrams` 或 `npm run build:math`，生成的包和许可说明随改动更新 |
 
 ## 代码清理规则

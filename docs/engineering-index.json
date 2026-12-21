@@ -26,14 +26,14 @@
       "nav_order": 10,
       "nav_section": "core",
       "verification": {
-        "reviewed_at": "2026-12-17",
+        "reviewed_at": "2026-12-21",
         "files": {
           "docs/engineering-guide.md": "c2d7ff0fa189babb58b275190ff5a2867e70187aeee7912ccd76a75cb17c2f24",
           "lodestar/cli.py": "071b2dc0bcc6dd56b8d6052f882b59fcadcaa61bf4c14aa7736b328c6877bf3d",
           "lodestar/web/server.py": "51755ef0a2ccc7bd279a5bd438272d92cf1a3fa6132b853ebc48a8aa665ceded",
           "lodestar/web/http_routes.py": "51eb2524a0cb87e78bde29fc2b8510447bfb5fcc5175185d93426f0733119e92",
           "lodestar/web/engineering.py": "efbfb5b91036b80cefa8eb159b2142f2a0ea286a0f0b0f9fa4b1c557edc01d96",
-          "tests/test_engineering.py": "33b8ca764ee5f7eb1cf0b27b596fc33752f13fa05c6521119cc18fe7b4655bb3",
+          "tests/test_engineering.py": "362d1b5f3bb9f0b815df2608ccc7caf42ee51ebb057ca19e8f5f3d05ac305b26",
           "tests/test_web.py": "d0e4b6a95abaa851a0318a932db390f55f89b928f43479594ab95ae2d4a55fcd"
         }
       }
@@ -67,7 +67,7 @@
       "nav_order": 0,
       "nav_section": "core",
       "verification": {
-        "reviewed_at": "2026-12-17",
+        "reviewed_at": "2026-12-21",
         "files": {
           "docs/agent-prd.md": "eb5631cd79cef7be6ab6d268518a869afd5c89bd75cb07bc7d23f8ae84f40a34",
           "lodestar/web/server.py": "51755ef0a2ccc7bd279a5bd438272d92cf1a3fa6132b853ebc48a8aa665ceded",
@@ -78,7 +78,7 @@
           "lodestar/web/agenda_recurrence.py": "f6fe4af4bc5ee9925a06ff1f34e135f7f2dd3486d2f90be811eea24c8fc51fe4",
           "lodestar/web/optimization.py": "df11697a2de9d33192fe6b7b4589cba966b9c7d7dc5205ce3a3a5b4064ce688e",
           "tests/test_web.py": "d0e4b6a95abaa851a0318a932db390f55f89b928f43479594ab95ae2d4a55fcd",
-          "tests/test_local_work.py": "80fe01f17a6a173a088a7b1915db77394aaa85d4cbe5880b1c690e1161944fa2",
+          "tests/test_local_work.py": "98a7de365ec03b8196fc200fcee781662059b761c741a52096705e6adbfb6f26",
           "tests/test_paper_hub.py": "abd287b543439c1618bee6722a085c222d620a519388723793b02a779c3a1ec6",
           "tests/test_personal_workflow.py": "31ff545162507054b530a8b924eb5edf5e346cd6a33193aff44ecef8d494f250",
           "tests/test_optimization.py": "6074c4e76e767b8366af86e39d54a75e4127dc63496d61c13c719d0f5a6a313e"
@@ -213,7 +213,7 @@
           "tests/test_task_handoff.py": "1fcd0fde437ccd9ce85e2e8da84afcec07f8541fbc5fefd0ceec6f3903bbefa5",
           "tests/test_tool_failure_paths.py": "847ec337d59ca519b2a1d5a7e3bceaa609741c9562a2cf1fc6f0b32ab731524e",
           "tests/test_time_context.py": "173f347f04868ae0448bb8890f2e74a9f6c060cb8febd26ef61d1522e86372f1",
-          "tests/test_local_work.py": "80fe01f17a6a173a088a7b1915db77394aaa85d4cbe5880b1c690e1161944fa2",
+          "tests/test_local_work.py": "98a7de365ec03b8196fc200fcee781662059b761c741a52096705e6adbfb6f26",
           "tests/web_followups.test.mjs": "bdbb1ac38462edcb2d91b9834c3ca7640a619e078ceddb0e9320c53fa9ed9ae9",
           "tests/test_explanation.py": "2ae2d222d03ea65ca2100062c8bedf6b40e93c077c0986dc6bd7c6d266f64fa6",
           "tests/test_news_dialogue.py": "ba63fc8dce93a4970de3f1deac7052fc8a4d7a61c80cc9a81be820de66826f93",
@@ -610,7 +610,7 @@
           "lodestar/web/recovery.py": "f2e409d9dfeb6a362ae1eba9e63077406066e099b4751465fa641e3303935c52",
           "lodestar/web/html-design.md": "5f27330824256a4dc13b12491810387ca5fd0d739111f60ad53e10852c6fda25",
           "lodestar/web/optimization.py": "df11697a2de9d33192fe6b7b4589cba966b9c7d7dc5205ce3a3a5b4064ce688e",
-          "tests/test_local_work.py": "80fe01f17a6a173a088a7b1915db77394aaa85d4cbe5880b1c690e1161944fa2",
+          "tests/test_local_work.py": "98a7de365ec03b8196fc200fcee781662059b761c741a52096705e6adbfb6f26",
           "tests/test_runtime_receipts.py": "7367b9f8783df47aae24a1089daa432f301dbaa3eee1caa9b53953e233262412",
           "tests/local_work_ui.test.mjs": "9702c96d08802142b395c968a3c3d36b948eda35d14d69442440010dd118e7c2",
           "tests/test_html_design.py": "699f35b0b260d25bc850042006d183b3759f08f0f021472fbe0c6bf6ba9b2c62",
@@ -849,9 +849,9 @@
       "nav_title": "工程文档",
       "nav_order": 120,
       "verification": {
-        "reviewed_at": "2026-12-17",
+        "reviewed_at": "2026-12-21",
         "files": {
-          "docs/engineering-design.md": "69c44da5ba592653119d518972e78021b93a11999f72b4f82e45f263c2e56c45",
+          "docs/engineering-design.md": "58ffca59b5a4ac8658856325571b641a4e7c1db3d35d4d850282f4c4d69a02f3",
           "AGENTS.md": "467d07cca711a65ef6e2ff3619ee0e4d3f02dc6192b8a31089921a75539b5077",
           "lodestar/web/engineering.py": "efbfb5b91036b80cefa8eb159b2142f2a0ea286a0f0b0f9fa4b1c557edc01d96",
           "lodestar/web/engineering_audit.py": "34f3ac461e68b54be243ca9349c19aa94c08eb87284a061fb4e740b5b27ae4ab",
@@ -866,7 +866,7 @@
           "scripts/rebuild_from_design.py": "2fa1f44cc7412a9c13bffa6ea32d426231e497c05dc13d868f3baad07e643b1e",
           "scripts/pack_design_implementation.py": "8148f406e2749df57b8e17bda218662fb1b6bca0d0f4510fd70854b3bfe52564",
           "lodestar/web/engineering_alignment.py": "c71094906bf9939dc512cb5494b0960c2ad384e1185c0de455e742e8901dbcec",
-          "tests/test_engineering.py": "33b8ca764ee5f7eb1cf0b27b596fc33752f13fa05c6521119cc18fe7b4655bb3",
+          "tests/test_engineering.py": "362d1b5f3bb9f0b815df2608ccc7caf42ee51ebb057ca19e8f5f3d05ac305b26",
           "tests/test_engineering_audit.py": "a19f37d4331a7e863cdfa433a8c787e3ed75f3e9b99e3ac00cad91951cb18e14",
           "tests/web_engineering.test.mjs": "cb20cd39fdae8d7cca8b49285c3309c20232263e127fe2357b86da543b065aec",
           "tests/test_engineering_alignment.py": "c20009e25c05ec9d9380fc4494a63be6d17bb2a10b1a7845382ccc8e53c70176"
@@ -940,13 +940,13 @@
       "verification": {
         "reviewed_at": "2026-12-21",
         "files": {
-          "docs/development.md": "7a4651fc175e4f32069b2c1595ab258f7df4f31fd2a45c836111b2e4cbf9fb4d",
+          "docs/development.md": "60c5a4c8b2535ff719ec563c80c1eb8edf78fca14c5db2d0d2ad4424b35a78a9",
           "lodestar/cli.py": "071b2dc0bcc6dd56b8d6052f882b59fcadcaa61bf4c14aa7736b328c6877bf3d",
           "lodestar/web/server.py": "51755ef0a2ccc7bd279a5bd438272d92cf1a3fa6132b853ebc48a8aa665ceded",
           "lodestar/web/chat_runs.py": "c8fa5262ecedc808f945be5496efbd30dbd037f2e67dacd7584c43da05cbed4c",
           "pyproject.toml": "639134d1c3d6da495893fde3a1d72d429bef3a4aa38a75f3ac01db767a87c2d6",
           "package.json": "17ad72743bd4765407b620f7513b7ab962cc398d860b63422effa345c8549c01",
-          ".github/workflows/tests.yml": "f6fc87a2c198104c43457d0e7625f103e7b1ad1844b6fc113fc3ce38430f3639",
+          ".github/workflows/tests.yml": "e3e020a8aab7b33c57d2513f9f77fa269b34349cc3220b91aeabe1e1dc8d8df2",
           "scripts/check_engineering_docs.py": "1ca27e5bc20bd38ae489ddfdc49ac326994e33e6df6fae7cfc627e4f347f12ea",
           "tests/test_web_dispatch.py": "bd663f7de436334bded38352c986019503113342a9903e0ca77967292943a5f9",
           "tests/test_runtime_initialization.py": "de2e297c222c7ed0dcabf0dfb379ff895ccb040fe28ef9c3274a38a232aa4d84",
@@ -981,7 +981,7 @@
       "nav_title": "验证方法",
       "nav_order": 150,
       "verification": {
-        "reviewed_at": "2026-12-14",
+        "reviewed_at": "2026-12-21",
         "files": {
           "docs/validation.md": "fecd45b65b22fd32d9dedf101232e45ff0d0b0cc6c3feb0620076052c228f3c7",
           "scripts/eval_workspace.py": "98dbe70aee2159a77c7e6c8b003760457d0022a8828d2543c4f07709a034c6cd",
@@ -994,7 +994,7 @@
           "tests/test_quality_acceptance.py": "0988222f257c54d704ddf459784e7fecc4e1a0a33ffeac3b48de5a906da7c2bb",
           "tests/test_public_quality.py": "e67586c70ff2a7240e40fc69e6b8bd42f8bc08bc575afb8a1409363c9acafedb",
           "tests/test_quality_fixtures.py": "f4f4566228c782d5668dd5637b0d2f7131025273cf3e5fc41c40b4d8a0202fc2",
-          "tests/test_local_work.py": "80fe01f17a6a173a088a7b1915db77394aaa85d4cbe5880b1c690e1161944fa2",
+          "tests/test_local_work.py": "98a7de365ec03b8196fc200fcee781662059b761c741a52096705e6adbfb6f26",
           "tests/test_engineering_audit.py": "a19f37d4331a7e863cdfa433a8c787e3ed75f3e9b99e3ac00cad91951cb18e14"
         }
       }
@@ -1134,7 +1134,7 @@
       "nav_section": "core",
       "nav_order": 55,
       "verification": {
-        "reviewed_at": "2026-12-17",
+        "reviewed_at": "2026-12-21",
         "files": {
           "docs/data-design.md": "1d137ad73af322d2db7e52dc46cd191fb7f46d90da65efcfdaace5db35549aaa",
           "lodestar/web/database_schema.py": "48dbc060fcfc3781147b0e6e56cdd1237271ef43937af193a0b231a363c939a6",
@@ -1144,7 +1144,7 @@
           "lodestar/web/static/engineering.mjs": "ccdbf87f6ee0933b90189204663a18cd4e26daf50699d4c68342a6af787b4c0b",
           "lodestar/web/static/engineering.css": "31d0005330c40b8932ba9b449727deface1ef5b4cbec616f8452e68f03b27d94",
           "tests/test_database_schema.py": "76b18b0c9946fa4df2b7e23f6a1cda9d383c87103a4c276b6af974f030849d4c",
-          "tests/test_engineering.py": "33b8ca764ee5f7eb1cf0b27b596fc33752f13fa05c6521119cc18fe7b4655bb3",
+          "tests/test_engineering.py": "362d1b5f3bb9f0b815df2608ccc7caf42ee51ebb057ca19e8f5f3d05ac305b26",
           "tests/web_database_schema.test.mjs": "47448acb5bc6558be9e399280a5ffd5da04fa962b5853936e9c44b1e9181e2be"
         }
       }
@@ -1175,7 +1175,7 @@
       "nav_title": "周期日程设计",
       "nav_order": 95,
       "verification": {
-        "reviewed_at": "2026-12-15",
+        "reviewed_at": "2026-12-21",
         "files": {
           "docs/agenda-recurrence-design.md": "378561ae5f52bfaf577350743e451dbd95a3fe9b02b21961d93dc8d500234c47",
           "lodestar/web/agenda_recurrence.py": "f6fe4af4bc5ee9925a06ff1f34e135f7f2dd3486d2f90be811eea24c8fc51fe4",
@@ -1183,7 +1183,7 @@
           "lodestar/web/static/agenda-page.mjs": "c46ed4f5d6fbf3acf4c21326c84ccb8b612e437255bd101b5d0f8cf6d3898842",
           "lodestar/web/static/agenda-rules.json": "7bab2c88bff3de0f55d97e0e8e8c929c1980286d95cba05ac0540b0e63143749",
           "tests/test_calendar.py": "af5b194aeee9d430d5114c042017e00bdeb54997a0eb1fab603a1c01ac90e0fe",
-          "tests/test_engineering.py": "33b8ca764ee5f7eb1cf0b27b596fc33752f13fa05c6521119cc18fe7b4655bb3",
+          "tests/test_engineering.py": "362d1b5f3bb9f0b815df2608ccc7caf42ee51ebb057ca19e8f5f3d05ac305b26",
           "tests/web_agenda.test.mjs": "73d5bbc346170ea106a32e55389c28f200ca6c791748d71583f44106a071a474"
         }
       }
@@ -1278,7 +1278,7 @@
   "build_implementation": {
     ".env.example": "a8e709af693be42d71457eba05fd659ca8e246a865c7a5e0f0125bb9485bbfa2",
     ".gitattributes": "255e89963f89ba21683c09e87415cadc630674a38d46af5962f1c8a79ef36327",
-    ".github/workflows/tests.yml": "cc17f10e02bec0085c2584dbbc2226dc740a0cc702185dbebd2a40c580ba2781",
+    ".github/workflows/tests.yml": "ca4aa1d97bf1167895f2558f17f85b67f4e3670868de3344d3a695b075e31ba0",
     ".gitignore": "06fd5d65fbabb4e18499345fe38d5ec7ef66453278e17cee7e2a0b8c2585d429",
     "AGENTS.md": "467d07cca711a65ef6e2ff3619ee0e4d3f02dc6192b8a31089921a75539b5077",
     "CHANGELOG.md": "4614c9be79c7e0339e5b8aba1c53d227cf6404b09f912c2b2d0155429460839c",
@@ -1559,7 +1559,7 @@
     "tests/test_dialogue.py": "f432577f70ecb66ddef15c276d8e4f2d0fa943dde0c5f9950930191407a5ab5d",
     "tests/test_dialogue_handoff.py": "963245c8bada4ce93b111f83d282c6f17c444df6dab6018064091c3f8fea05d5",
     "tests/test_diandian.py": "d21c3c18361e40f373f54d1520323447103cf5f0da66698a7f7ef4b7afc6528f",
-    "tests/test_engineering.py": "309373e16cf897d8073d373c6e469c319ea2d832c216aeecb8ea9ce0dc76625f",
+    "tests/test_engineering.py": "0ce9a6c658b62cf7bc2b944fd7e0fd59ec9c4411e5b01422b981caebcfccd007",
     "tests/test_engineering_alignment.py": "c20009e25c05ec9d9380fc4494a63be6d17bb2a10b1a7845382ccc8e53c70176",
     "tests/test_engineering_audit.py": "a19f37d4331a7e863cdfa433a8c787e3ed75f3e9b99e3ac00cad91951cb18e14",
     "tests/test_environment.py": "88bba64dfc94f9e3689d18df48f10886de31ecbc1e1709c2c38e6cb02a0704a1",
@@ -1578,7 +1578,7 @@
     "tests/test_lifecycle.py": "09db8e43441859fd9a5f210241e17ef59a806cd6f82c5f8bb788347c2bd3f1fc",
     "tests/test_llm_compatibility.py": "bad182581984f1912f94c59ab199638ca88c8489fc5fc146e568c0c25aa1b609",
     "tests/test_local_release.py": "91664562e5be6690ba0b1202c13fb2fde80d864039dd7b9f136f190417ef8d86",
-    "tests/test_local_work.py": "a5a6a43b8c5f286cf5607c7e7c194a9bdca24bda49e7ad77cc9d5da19c74ce59",
+    "tests/test_local_work.py": "b394731307d6d9d9f5c1af1b773793aea9108f639b925c3510b4693cee98d2ee",
     "tests/test_message_actions.py": "727d9586451e756738b6fa22b22c6a59aedfac6f3be4a09e231994347b675684",
     "tests/test_model_budget_dashscope.py": "1f7ad49d32d2207df646478e0e88669e3c3bd97522af7671108fdf08082e1091",
     "tests/test_model_catalog.py": "f5a3e77d13f1163025b6017e01a278f2bb65b469e6647b045a304d637077d5d0",

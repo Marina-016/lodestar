@@ -66,7 +66,7 @@ flowchart TD
 | 重建基底 | 文档包包含实现基底与原始资源，重建会恢复基底并重新应用文档中的参数 |
 | 验收 | 从空目录启动，用稳定的输入和用户可见结果验证。源码字节和目录结构的比较不作设计验收标准 |
 
-复制整个文档包后运行 `python -I -S docs/rebuild.py --out <空目录> --verify`。验收需要已安装的 Python 项目依赖和 Node。输出可用 `python -m lodestar background run --offline --data-dir workspace/web --port 8124` 启动。源码核对和重建排除运行数据库及 `lodestar/data`，既有数据和凭据由使用者自己的工作区提供。
+复制整个文档包后运行 `python -I -S docs/rebuild.py --out <空目录> --verify`。验收需要已安装的 Python 项目依赖和 Node。重建脚本重定向到管道或文件时以 UTF-8 输出进度和错误，使用系统短路径的 Windows 临时目录也执行相同的回滚与目录保护检查。输出可用 `python -m lodestar background run --offline --data-dir workspace/web --port 8124` 启动。源码核对和重建排除运行数据库及 `lodestar/data`，既有数据和凭据由使用者自己的工作区提供。
 
 自动对齐使用已授权的 Dot 模型，遵守主对话的在线调用开关。回归失败时把测试结果交给 Dot，最多重新提出两次候选。若仍未通过、服务关闭或文件已并行改动，保留当前实现与文档版本，可以重新对齐。正在运行的 Python 进程在重启后加载验证通过的后端改动。外部编辑或手动实施后可运行 `python scripts/pack_design_implementation.py` 更新重建基底。
 

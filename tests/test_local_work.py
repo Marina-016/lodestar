@@ -17,7 +17,9 @@ def calls(*ops):
 class LocalFixture(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.base=Path(self.tmp.name);self.root=self.base/'project';self.root.mkdir()
+        # Match the registered root before injecting a replacement via Path.lstat.
+        self.base=Path(self.tmp.name).resolve(strict=True)
+        self.root=self.base/'project';self.root.mkdir()
         self.app=WebApp(Config(llm_mode='mock',search_mode='mock',workspace_dir=self.base/'state',db_path=self.base/'web.db'),llm_factory=Mock(side_effect=AssertionError('unexpected inference')))
         self.addCleanup(self.app.close)
         (self.root/'main.py').write_text('value = 1\n',encoding='utf-8')

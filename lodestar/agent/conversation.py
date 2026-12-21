@@ -278,6 +278,13 @@ class ConversationAgent:
                 introduced = introduced_papers(self.ws.conn, conversation_id, user_message['id'], history_after) if discover_new else []
                 discover_new = discover_new and discovery_request(message, reference_text, introduced)
                 named = mentioned_papers(message, [*sources, *candidates, *([focus] if focus else [])])
+                if (not activity and not selected and not lookup_title and not discover_new
+                        and not reference_text and history):
+                    from lodestar.agent.paper_recommendations import study_followup
+                    target = study_followup(message, history[-1], previous_focus)
+                    if target:
+                        focus = activity_target = target
+                        activity, request_intent = 'study', 'paper_study'
                 if discover_new and request_intent == 'dialogue':
                     request_intent = 'paper_recommendation'
                 fresh_lookup = retrieval_requested(message, history, reference_text) and not named and not re.search(r'这篇|那篇|上一篇|上篇', message)
@@ -352,7 +359,8 @@ class ConversationAgent:
             mentioned = mentioned_papers(answer, result.get('source_details', []))
             explicit = selected[0] if len(selected) == 1 else None
             fallback = explicit if selected else focus if focus_used else None
-            result['paper_focus'] = (mentioned[0] if len(mentioned) == 1 or
+            result['paper_focus'] = (fallback if activity == 'study' and fallback and len(mentioned) > 1
+                                     else mentioned[0] if len(mentioned) == 1 or
                                      (mentioned and re.search(r'介绍|讲解|这篇|那篇', message)) else fallback)
             result['referenced_papers'] = mentioned or ([fallback] if fallback else [])
         else:

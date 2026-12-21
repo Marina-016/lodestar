@@ -98,7 +98,11 @@ def execute(app, run_id, item, cfg, message, reference_text, signal, background=
                                     if s.get('source_type') == 'paper' and s.get('content')] if session else []
                 if last:
                     from lodestar.web import paper_notes
-                    discussion = paper_notes.prepare(ws, item, result, last['id'])
+                    from lodestar.agent.paper_recommendations import notebook_declined
+                    already_saved = any(r.get('action') == 'paper_note' and r.get('status') == 'ready'
+                                        for r in result['action_receipts'])
+                    if not already_saved and not notebook_declined(message):
+                        discussion = paper_notes.prepare(ws, item, result, last['id'])
                 if 'paper_activity' in result:
                     from lodestar.agent.paper_recommendations import paper_key
                     allowed = {paper_key(p['url']) for p in discussion['papers']} if discussion else set()

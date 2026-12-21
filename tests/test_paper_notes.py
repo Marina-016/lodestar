@@ -28,6 +28,36 @@ PAPER_REFERENCE = '论文资料（用户明确引用；以下是元数据，不�
 
 
 class PaperNotesTests(unittest.TestCase):
+    def test_ordinary_followup_persists_a_summary_without_reselecting_the_paper(self):
+        from unittest.mock import Mock
+        calls=[]
+        client=Mock()
+        def audit(role,system,payload,**kwargs):
+            calls.append(json.loads(payload))
+            return {'items':[],'notes':[dict(NOTE,summary='CTC 使用序列对齐，Attention 逐步生成。')]}
+        client.complete_json.side_effect=audit
+        self.app.llm_factory=lambda cfg:client
+        with self.app.workspace() as ws, ws.conn:
+            cid=self.app.item(ws,'main')['conversation_id']
+            repo.add_message(ws.conn,cid,'assistant','这篇介绍 CTC 和自回归识别。',
+                             metadata={'paper_focus':PAPER,'referenced_papers':[PAPER]})
+        def gather(ws,llm,context,project_id,**kwargs):
+            return {**context,'papers':[],'answer':ANSWER,'grounding':{},'dialogue_events':[]}
+        with patch('lodestar.agent.dialogue.gather',side_effect=gather):
+            run=self.app.submit('main',QUESTION,'implicit-study')
+            deadline=time.monotonic()+8
+            while time.monotonic()<deadline:
+                with self.app.workspace() as ws:
+                    result=json.loads(ws.conn.execute('SELECT result FROM web_runs WHERE id=?',(run,)).fetchone()[0] or '{}')
+                if result.get('paper_notes_status')=='recorded':break
+                time.sleep(.03)
+            self.assertEqual(result.get('paper_notes_status'),'recorded')
+        self.assertEqual(len(calls),1)
+        self.assertEqual(calls[0]['discussion_papers'][0]['url'],PAPER['url'])
+        with self.app.workspace() as ws:
+            self.assertEqual(ws.conn.execute('SELECT summary FROM paper_discussion_notes').fetchone()[0],
+                             'CTC 使用序列对齐，Attention 逐步生成。')
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         self.app=WebApp(Config(llm_mode='mock',search_mode='mock',db_path=self.root/'web.db',workspace_dir=self.root))

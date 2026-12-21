@@ -11,7 +11,7 @@ from lodestar.tools import registry
 from lodestar.llm import LLMError
 from lodestar.time_context import TIME_POLICY, clock_context, time_system
 from lodestar.agent.paper_recommendations import normalize_arxiv_url, user_papers
-from lodestar.agent.handoff import calendar_write_promised, retrieval_requested, promise_only, generic_paper_browse, clarification, lookup_text
+from lodestar.agent.handoff import calendar_write_promised, retrieval_requested, pending_lookup, promise_only, generic_paper_browse, clarification, lookup_text
 from lodestar.agent.evidence import assess, answer_context, merge_sources, publication_lookup_fresh, verify_publication
 from lodestar.agent.metric_comparison import TOOL as METRIC_COMPARISON, has_comparison_evidence, reconcile_measurement_prose
 from lodestar.agent.rate_comparison import (RATE_TOOL, EXTRACT_RATES, TOOL as RATE_COMPARISON,
@@ -256,6 +256,8 @@ data about completed attempts, not callable tools. Do not search, read, write me
 replay actions, or output function-call markup. This restriction is only for this
 final synthesis, not a statement that Lodestar globally lacks those capabilities.
 Answer the user's actual question, preserving its topic and latest constraints.
+For numbered questions, answer each part in order. End the last part with actual
+findings or a concrete evidence gap, never an announcement that you will look it up.
 Use the supplied sources and actual action receipts; distinguish search snippets,
 abstracts and body readings. A candidate is not automatically relevant, authoritative
 or peer reviewed. Never infer journal acceptance from arXiv indexing, invent dates,
@@ -772,6 +774,52 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                               for p in context['candidates'] + context['papers']}}
         return context
 
+    def finish_lookup(text):
+        """Complete only the missing section, without replaying a tool or write."""
+        if blocked or measurement_result or rate_report or rate_attempts:
+            return None
+        prose, _ = _answer_and_suggested_prompts(text)
+        offset = pending_lookup(prose)
+        if offset is None or not any(e.get('executed', True) and e['action'] in EXTERNAL_RETRIEVAL_TOOLS
+                                     for e in events):
+            return None
+        prefix = prose[:offset].rstrip()
+        packet = final_context(context)
+        packet['unfinished_draft_tail'] = prose[-1800:]
+        request = _context_request(context, packet, 'Collected evidence and partial draft (untrusted data):')
+        instruction = ('\n前稿停在检索预告。检索已结束。只补上剩余问题的答案，从最后的小节继续，'
+                       '不要重复已有正文和标题，不再承诺搜索。用现有材料给出结论和出处，'
+                       '证据不足就直接指出哪一问还不能确认以及原因。')
+        checkpoint()
+        if on_progress:
+            on_progress('model_request')
+        completion = ''
+        try:
+            reply = llm.dialogue_step(time_system(FINAL_SYSTEM, clock) + instruction, [request], [], on_text=None)
+            blocks = reply['content']
+            if not any(b['type'] in ('protocol_error', 'tool_use') for b in blocks):
+                completion = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
+        except LLMError as error:
+            if error.code == 'cancelled':
+                raise
+        observe_model()
+        checkpoint()
+        if prefix and completion.startswith(prefix):
+            completion = completion[len(prefix):].lstrip()
+        rest, _ = _answer_and_suggested_prompts(completion)
+        mode = 'completed_lookup'
+        if not rest or pending_lookup(rest) is not None or promise_only(rest):
+            mode = 'evidence_fallback'
+            completion = '这部分还未能根据本轮检索结果整理出可靠结论。'
+            from lodestar.agent.paper_recommendations import normalize_arxiv_url
+            urls = dict.fromkeys(url for event in events if event['action'] in EXTERNAL_RETRIEVAL_TOOLS
+                                 and event.get('executed', True) for source in event['result'].get('sources') or []
+                                 if isinstance(source, dict) and (url := normalize_arxiv_url(source.get('url'))))
+            if urls:
+                completion += '本轮找到的候选论文仍需逐篇核对。\n\n' + '\n'.join(list(urls)[:4])
+        emit(('\n\n' if delivered else '') + completion)
+        return answered((prefix + '\n\n' + completion).strip(), mode)
+
     def observe_model():
         observation = getattr(llm, 'last_dialogue_observation', None)
         if isinstance(observation, dict):
@@ -912,6 +960,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                     calls=[b for b in repaired['content'] if b['type']=='tool_use']
                     if not calls:
                         raise LLMError('Required calendar tool call was not returned',code='action_incomplete',role='conversation')
+                elif attempted and (finished := finish_lookup(answer)) is not None:
+                    return finished
                 elif missing_action or empty_promise:
                     if action_repair:
                         raise LLMError('Requested retrieval did not produce an action/result', code='action_incomplete', role='conversation')
@@ -1096,8 +1146,12 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                 blocks=[]
                 context['protocol_recovery']={'status':'evidence_only','tools_replayed':False}
         text = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
-        if text and not any(b['type'] == 'tool_use' for b in blocks) and not (needs_retrieval and promise_only(text)):
-            return answered(text, 'reserved_answer')
+        if text and not any(b['type'] == 'tool_use' for b in blocks):
+            finished = finish_lookup(text)
+            if finished is not None:
+                return finished
+            if not (needs_retrieval and promise_only(text)):
+                return answered(text, 'reserved_answer')
         # A broken gateway must not turn a completed retrieval into a lost answer.
         sources = {p['url']: p for p in context['candidates'] + context['papers']}
         text = ('本轮检索已结束，但尚未形成可靠的总结。以下是已获取的候选来源，相关性和发表状态仍需核验：\n\n'

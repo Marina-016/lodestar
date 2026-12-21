@@ -105,6 +105,64 @@ def paper_activity(message, target, named=False):
     return ''
 
 
+def notebook_declined(message):
+    return bool(re.search(
+        r'(?:不要|不必|不用|无需|别|不要再|不想|不需要|先不|不做|不写|不记|不存|禁止).{0,9}(?:笔记|记录|写入|保存|记下|记住|整理)'
+        r'|(?:只在聊天里|仅在聊天中|(?:不要|不用|别|无需|不必)(?:再|自动)?记(?:了|吧|[，。！\s]|$))|(?:do not|don.t|no need to) (?:take|save|make) notes', message, re.I))
+
+
+def study_followup(message, previous, focus):
+    """Resolve a learning question only against the immediately preceding answer."""
+    if not previous or previous['role'] != 'assistant' or previous['kind'] in ('cancelled','error'):
+        return None
+    text = message.strip()
+    if notebook_declined(text) or re.search(r'换一篇|推荐|找.{0,6}论文|搜|检索|链接|翻译|日程|提醒我|不想读', text):
+        return None
+    prior = previous['content']
+    metadata = json.loads(previous['metadata'] or '{}')
+    if not isinstance(metadata, dict):
+        return None
+    refs = metadata.get('referenced_papers') or []
+    # The last concrete paper in a single invitation may differ from the first
+    # citation in a long answer. Never pick one from an ambiguous list.
+    expansion = len(text) <= 40 and re.fullmatch(
+        r'(?:可以|行|好[的啊呀]?|嗯嗯?|那|你|请|帮我|再|就|继续|接着|具体|详细|深入|展开|讲|讲解|解释|说|分析|一下|下|吧|呀|啊|ok|[\s，,。!！~～])+',
+        text, re.I)
+    if expansion:
+        offer = prior.strip().split('\n')[-1]
+        invitation = re.search(r'展开|讲讲|讲解|详解|细讲|拆解|精读|详细介绍', offer)
+        if not re.search(r'展开|讲|解释|分析|说说|详细|具体', text) and not invitation:
+            return None
+        if re.search(r'搜|查找|再找|推荐', offer):
+            return None
+        if invitation:
+            offered = mentioned_papers(offer, refs) or mentioned_papers(
+                '\n'.join(prior.strip().rsplit('\n\n', 2)[-2:]), refs)
+            if len(offered) == 1:
+                return _paper_pointer(offered[0])
+        return focus if len(refs) <= 1 else None
+    if not focus or (len(refs) > 1 and (metadata.get('paper_activity') or {}).get('kind') != 'study'):
+        return None
+    if re.search(r'这篇|那篇|文中|论文里|上面|刚才|你说的|这里|这个方法|这个机制', text) and re.search(
+            r'懂|理解|区别|原理|为什么|怎么|什么|讲|解释|笔记|例子|应用|用处|跟进', text):
+        return focus
+    if re.match(r'^(?:所以|也就是|那它|那他|换句话说|是不是说)', text) and re.search(
+            r'对吧|对吗|是吗|用处|理解|方法|模型|用来|可以用|作用|原理|能用|可以当', text):
+        return focus
+    # A term in the question must have appeared in the previous explanation.
+    if not re.search(r'为什么|怎么|如何|什么|是啥|不懂|不太懂|区别|对比|能否|[?？]|对吧|举例|理解', text):
+        return None
+    terms = {term.casefold() for term in re.findall(r'[a-zA-Z][a-zA-Z0-9_-]+', text)
+             if len(term) >= 3 or term.isupper()}
+    if terms.intersection(re.findall(r'[a-z][a-z0-9_-]+', prior.casefold())):
+        return focus
+    clean = re.sub(r'什么是|有什么|是什么|怎么做|为什么|怎么理解|这个问题', ' ', prior)
+    chunks = set(re.findall(r'(?=([\u4e00-\u9fff]{4}))', clean))
+    if chunks.intersection(re.findall(r'(?=([\u4e00-\u9fff]{4}))', text)):
+        return focus
+    return None
+
+
 def mentioned_papers(text, sources):
     """Identify named/cited papers, never infer a citation from an unused hit."""
     matched = {}

@@ -16,6 +16,7 @@
 | 指代和论文推荐 | 明确指向一篇已有论文且只索要链接时直接给原文。含追加问题的请求走原生工具循环。多篇并列且未指明时请用户指定 | `agent/continuity.py`、`agent/paper_recommendations.py` |
 | 点名找论文 | 使用标题定向检索；首个来源未找到精确匹配时尝试现有网页检索。有可核实的原文才记为找到；检索交付状态独立于回答运行状态 | `agent/dialogue.py`、`agent/conversation.py` |
 | 检索意图 | 引号内的指令只作为引用内容，明确要求不检索时不触发宿主的自动检索 | `agent/handoff.py`、`agent/dialogue.py` |
+| 已检索但回答停在预告 | 普通回答与预算耗尽后的收束都检查最后一句。保留前面已答内容，仅用已有证据无工具补答一次。仍无结论时说明缺口，用户停止则立即结束 | `agent/handoff.py::pending_lookup`、`agent/dialogue.py::gather` |
 | 无需继续调用工具 | 流式输出。需要收束时根据已取得的证据组织最终回答 | `agent/dialogue.py::gather`、`providers/dialogue.py::step` |
 | 正文高亮 | 当前请求附带高亮格式约定。模型从自己的结论里选短语，普通回答和工具结束后的最终回答使用同一约定 | `agent/dialogue.py::_current_request` |
 | 论文讲解排版 | 模型根据当前问题决定排版。单点追问直接回答，分多个主题的完整讲解用一级标题和二级小节，有助于理解顺序、分支或反馈的步骤用 Mermaid 示意。普通回答和工具结束后的最终回答使用同一系统约定，用户指定格式优先 | `agent/dialogue.py::ANSWER_LAYOUT_POLICY` |

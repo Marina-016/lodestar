@@ -9,6 +9,52 @@ from tests.test_dialogue import DialogueTests, answer, calls
 
 
 class HandoffTests(unittest.TestCase):
+    def test_partial_search_conclusion_is_completed_once_without_more_tools(self):
+        prefix = '## 1. 仿真环境\n\n' + '环境接收动作并返回观察。' * 50 + '\n\n## 2. 后续工作'
+        for budget in (1, 3):
+            with self.subTest(budget=budget):
+                self.llm.dialogue_step.reset_mock()
+                self.llm.dialogue_step.side_effect = [
+                    calls({'action':'search_papers','query':'simulation'}),
+                    answer(prefix + '\n\nlolo 先搜一下～(✧ω✧)'),
+                    answer('已找到实验对照，尚不能确认是否适用于长视频。')]
+                with patch('lodestar.tools.registry.call_tool',return_value={'sources':[
+                        {'title':'Simulation paper','url':'https://arxiv.org/abs/2101.00001'}]}) as tool:
+                    result = gather(self.ws,self.llm,{'message':'仿真环境是什么？后续工作呢？','papers':[]},
+                                    max_calls=budget)
+                self.assertEqual(result['answer'],prefix + '\n\n已找到实验对照，尚不能确认是否适用于长视频。')
+                self.assertEqual(result['grounding']['completion_mode'],'completed_lookup')
+                self.assertEqual(tool.call_count,1)
+                repair = self.llm.dialogue_step.call_args
+                self.assertEqual(repair.args[2],[])
+                self.assertIn('Simulation paper',repair.args[1][0]['content'])
+                self.assertEqual(self.llm.dialogue_step.call_count,3)
+
+    def test_unsuccessful_completion_preserves_answer_and_respects_stop(self):
+        for failure in (answer('我再查一下。'),calls({'action':'manage_memory'}),
+                        LLMError('slow',code='timeout',role='conversation'),
+                        LLMError('stop',code='cancelled',role='conversation')):
+            self.llm.dialogue_step.side_effect = [
+                calls({'action':'search_papers','query':'simulation'}),
+                answer('第一问已给出结论。\n\n我先搜一下。'), failure]
+            with patch('lodestar.tools.registry.call_tool',return_value={'sources':[]}) as tool:
+                if getattr(failure,'code',None) == 'cancelled':
+                    with self.assertRaises(LLMError) as caught:
+                        gather(self.ws,self.llm,{'message':'论文的后续研究呢','papers':[]},max_calls=1)
+                    self.assertEqual(caught.exception.code,'cancelled')
+                else:
+                    result = gather(self.ws,self.llm,{'message':'论文的后续研究呢','papers':[]},max_calls=1)
+                    self.assertEqual(result['grounding']['completion_mode'],'evidence_fallback')
+                    self.assertIn('第一问已给出结论',result['answer'])
+                    self.assertNotIn('先搜',result['answer'])
+                self.assertEqual(tool.call_count,1)
+
+    def test_lookup_tail_ignores_invitations_quotes_and_finished_results(self):
+        from lodestar.agent.handoff import pending_lookup
+        for line in ('要不要我再搜一下？','我先搜了一下，没找到。','我先查到了结果。',
+                     '“我先搜一下”','如果需要，我再搜一下。','我先看了原文。','代码示例\n~~~\n我先查一下'):
+            self.assertIsNone(pending_lookup(line),line)
+
     setUp = DialogueTests.setUp
     tearDown = DialogueTests.tearDown
 

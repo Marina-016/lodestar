@@ -54,7 +54,7 @@ def record_exposure(ws, llm, task_id, user_id, explanation, sources, *, technolo
               'Include only methods present in both the paper and the delivered explanation; otherwise return an empty list.')
     if discussion_papers:
         system = """# ROLE: paper_notebook
-你维护的是少而精、按知识主题积累的论文学习笔记，不是逐轮聊天记录。默认 notes=[]；留空是正常结果。
+你维护的是少而精、按知识主题积累的论文学习笔记，不是逐轮聊天记录。用户无需提醒。逐项检查本轮答复是否讲清了目标论文的新知识，尤其是接受展开讲解、连续追问术语、结合项目讨论用途和边界的情形。首次讲清核心机制或适用边界时主动写一条有来源、可复习的摘要，把同一主题的多问整合起来。区分论文结论和应用推断，不把其他论文的结论写到目标论文。没有可核实的增量就返回 notes=[]。
 只有值得以后复习的关键机制、结构化方法比较、关键实验结论、重要适用边界、对错误理解的实质纠正，才值得写入。关键的未解点或用户明确理解变化可以更新已有主题的状态。普通确认、无新增知识的继续/换说法、重复解释、闲聊及任务进度不记；用户只说“继续”但答复交付了新的关键结果时，仍按内容增量判断，不能按输入字数或控制词过滤。不能因为回答很长、含术语或用户问了问题就生成笔记。
 先查看 discussion_papers[].existing_notes。已有主题的补充、不同角度或例子合并到同一主题，使用 existing_topic 的原整数 ID；重复已有内容则 notes=[]。只有独立的新知识主题才以 existing_topic=null 新建，禁止为每次追问换个标题重新建卡。
 每个候选必须先填写 information_gain 分类，宿主会强制过滤：new_information=相对笔记确有新知识；rewording=仅改措辞、简化或换比喻；repeat=原样重复；learning_state=明确的重要理解状态变化；structured_review=用户明确要求的复习表格重整。即使 notes 中列了候选，rewording/repeat 也绝不能写入。第一次记录尚未收录的比较属于 new_information，不是 structured_review。新是相对笔记而言，不要求科学创新。existing_notes 为空、用户请求比较机制/取舍/成本且答复已交付实际比较表时，应把有用内容作为首条主题；不能因用户说“整理成表格”就错当成只有委派进度。

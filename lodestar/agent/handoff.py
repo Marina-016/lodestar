@@ -11,6 +11,32 @@ _RESULT = re.compile(r'https?://|搜到了|查到了|检索结果|搜索结果|�
 _QUOTED = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|`[^`]*`')
 
 
+# An earlier section may already contain findings and links. Inspect only the
+# closing sentence, excluding quotations, invitations and completed searches.
+_PENDING_LOOKUP = re.compile(
+    r'(?:(?:lolo|我|让我|我来|咱们)\s*'
+    r'|(?=先|这就|马上|现在|再|接着|准备|正在|去|帮你))'
+    r'(?:先|这就|马上|现在|再|接着|准备|正在|去|帮你|来){0,4}'
+    r'(?:搜索|搜|查找|查|检索|读一下|看看|看一下)(?:一下|下|一搜|一查)?'
+    r'(?!到|完|过|了|的是|结果|发现|看了|了下)[^。！？?!\n]{0,45}'
+    r'|(?:I.ll|I will|let me)\s+(?:search|look up|check|read|find)\b[^.?!\n]{0,60}', re.I)
+
+
+def pending_lookup(text):
+    """Return the offset of a final work announcement, or None."""
+    end = text.rstrip()
+    # A terminal punctuation mark belongs to the announcement.
+    body = end.rstrip('。！!.…~～ ')
+    if not body or body.endswith(('?', '？')) or body.count('```') % 2 or body.count('~~~') % 2:
+        return None
+    start = max(body.rfind(sep) for sep in ('\n', '。', '！', '？', '!', '?')) + 1
+    line = body[start:].strip().strip('*')
+    if (not line or len(line) > 100 or _RESULT.search(line)
+            or re.search(r'已经|之后|然后|如果|发现|再决定|可以|要不要|会不会|吗$|搜(?:索)?[过了到]|查(?:找)?[过了到]|检索[过了到]|看了|[，,：:]', line)):
+        return None
+    return start if _PENDING_LOOKUP.fullmatch(line) else None
+
+
 def promise_only(text):
     return len(text) < 450 and bool(_PROMISE.search(text)) and not _RESULT.search(text)
 

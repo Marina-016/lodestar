@@ -9,6 +9,36 @@ from lodestar.memory import repo
 
 
 class PaperRecommendationTests(unittest.TestCase):
+    def test_followup_is_bound_to_last_offer_not_the_first_citation(self):
+        old = {'title':'Alpha','url':'https://arxiv.org/abs/2111.11111','source_type':'paper'}
+        offered = {'title':'Beta','url':'https://arxiv.org/abs/2111.22222','source_type':'paper'}
+        agent = ConversationAgent(self.ws,self.llm)
+        cid = agent.start()
+        repo.add_message(self.ws.conn,cid,'assistant',
+            'Alpha 可以做检测。\n\n刚找到的 [论文]('+offered['url']+') 用对抗训练。\n\n要不要展开讲讲这篇？',
+            metadata={'paper_focus':old,'referenced_papers':[old,offered],'candidates':[old,offered]})
+        self.llm.dialogue_step.return_value = answer('Beta 的仿真环境使用生成器。Alpha 是比较对象。')
+        result = agent.turn(cid,'可以 你展开讲一下',track_exposure=False)
+        self.assertEqual(result['paper_activity']['target']['url'],offered['url'])
+        self.assertEqual(result['paper_focus']['url'],offered['url'])
+        result = agent.turn(cid,'1. 什么是仿真环境\n2. 看下这篇论文之后的跟进工作？',track_exposure=False)
+        self.assertEqual(result['paper_activity']['target']['url'],offered['url'])
+
+    def test_followup_excludes_unrelated_dialogue_and_ambiguous_sources(self):
+        from lodestar.agent.paper_recommendations import study_followup, notebook_declined
+        paper = {'title':'Alpha','url':'https://arxiv.org/abs/2111.11111','source_type':'paper'}
+        previous = dict(role='assistant',kind='answer',content='Alpha 根据动作序列进行 rollout。',
+                        metadata=json.dumps({'referenced_papers':[paper]}))
+        for msg in ('1. 动作序列有什么用？\n2. rollout 怎么判断长度？','所以这个可以当裁判？','展开讲一下'):
+            self.assertEqual(study_followup(msg,previous,paper),paper)
+        for msg in ('你好','好','下周天气怎么样？','推荐一篇论文','帮我搜一下其他工作','我不想读了',
+                    '动作序列是什么？别记笔记','换一篇','讲个笑话'):
+            self.assertIsNone(study_followup(msg,previous,paper),msg)
+        self.assertTrue(notebook_declined('精读这篇，不用做笔记'))
+        previous.update(content='Alpha 和 Beta 都有实验。要不要展开讲？',
+            metadata=json.dumps({'referenced_papers':[paper,dict(paper,title='Beta',url='https://arxiv.org/abs/2111.22222')]}))
+        self.assertIsNone(study_followup('可以，讲讲吧',previous,paper))
+
     setUp = DialogueTests.setUp
     tearDown = DialogueTests.tearDown
 

@@ -1,4 +1,5 @@
 import { escape as esc, markdown } from './markdown.mjs';
+import { referenceHTML } from './quote.mjs';
 import { actionHTML } from './actions.mjs';
 import { nextStepsHTML, visibleAnswer } from './followups.mjs';
 import { sessionDateLabel, timestampLabel } from './timeline.mjs';
@@ -12,7 +13,7 @@ function messageTime(message) {
 function messageReference(message) {
   const text = message.metadata?.reference_text;
   if (typeof text !== "string" || !text.trim()) return "";
-  return `<details class="user-reference"><summary>参考文本 · ${text.trim().length} 字</summary><pre>${esc(text.trim())}</pre></details>`;
+  return `<details class="user-reference"><summary>参考文本 · ${text.trim().length} 字</summary><pre>${referenceHTML(text.trim())}</pre></details>`;
 }
 export function newChatDivider(message) {
   const date = sessionDateLabel(message.created_at);

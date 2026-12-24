@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-Windows 安装 Python 3.10+ 后，可双击 `scripts/Start-Lodestar.cmd`。首次运行会在本目录创建虚拟环境并按需联网安装依赖。没有配置文件时创建默认禁用模型调用的 `.env`。填好模型配置后重启即可。已有后台实例直接访问上述地址。
+Windows 安装 Python 3.10+ 后，双击 `scripts/Start-Lodestar.cmd`。首次运行会创建桌面及开始菜单快捷方式，使用 Edge 或 Chrome 打开独立的 Lodestar 窗口，并显示当前安装的模型设置文件路径。填好设置后，运行 `.\scripts\Start-Lodestar.cmd --stop` 停止此安装的服务，再从快捷方式打开。聊天和设置按 Windows 用户及安装路径独立保存。分享给其他用户时使用[干净安装包](docs/operations.md#启动)。
 
 也可在仓库根目录执行以下命令。
 

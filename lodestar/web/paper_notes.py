@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from lodestar.memory import papers
+from lodestar.agent.note_format import formatted_note
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS paper_discussion_notes (
@@ -164,15 +165,54 @@ def _combine(blocks, additions, omitted):
     return values
 
 
+def _visuals(text):
+    """Find complete review tables and Mermaid blocks outside code samples."""
+    lines=text.splitlines()
+    i=0
+    while i<len(lines):
+        start=i
+        line=lines[i]
+        i+=1
+        fence=re.match(r'^`{3,}|^~{3,}',line)
+        if fence:
+            while i<len(lines) and not lines[i].startswith(fence[0]):
+                i+=1
+            if i==len(lines):return
+            if (line.rstrip().lower()=='```mermaid' and lines[i].strip()=='```'
+                    and i>start+1 and re.match(r'^(flowchart|graph|mindmap|sequenceDiagram|stateDiagram(?:-v2)?|classDiagram|erDiagram)\b',
+                                              lines[start+1].strip())):
+                yield 'diagram','\n'.join(lines[start:i+1])
+            i+=1
+        elif ('|' in line and i+1<len(lines) and '|' in lines[i+1]
+              and re.fullmatch(r'\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*',lines[i])):
+            i+=1
+            while i<len(lines) and '|' in lines[i]:
+                i+=1
+            yield 'table','\n'.join(lines[start:i])
+
+
 def _study_text(blocks, summaries):
     parts=[]
+    extras=[]
     for ref in dict.fromkeys(block['ref'].split(':',1)[0] for block in blocks):
         selected=[block for block in blocks if block['ref'].split(':',1)[0]==ref]
         summary, expected=summaries.get(ref,('',0))
         if summary and len(selected)==expected:
             parts.append(summary)
+            # A prose summary can hide diagrams already present in the saved
+            # source. Restore only from this intact group, never from omitted blocks.
+            included={kind for kind,_ in _visuals(summary)}
+            for block in selected:
+                for kind,visual in _visuals(block['text']):
+                    if kind not in included:
+                        extras.append((len(parts),visual))
         else:
             parts.extend(block['text'] for block in selected)
+    remaining=6000-len('\n\n'.join(parts))
+    for index,visual in reversed(extras):
+        if len(visual)+2<=remaining:
+            parts.insert(index,visual)
+            remaining-=len(visual)+2
     return '\n\n'.join(parts)
 
 
@@ -303,7 +343,7 @@ def save(ws, packet, notes, *, preserve_reading=(), sources=()):
         if gain=='structured_review':
             request=note.get('review_request_quote')
             if not previous or not omitted or not isinstance(request,str) or not 4<=len(request)<=300 or request not in user['content']:continue
-            if not re.search(r'^\s*\|.+\|\s*\n\s*\|(?:\s*:?-{3,}:?\s*\|)+',body,re.M):continue
+            if not any(_visuals(body)):continue
         if kind=='learning_gap' and (not previous or user_state=='discussed' or user_state==previous['user_state'] or body or omitted):continue
         from lodestar.agent.exposure import discussion_blocks
         additions=[{'ref':'new:'+str(b['id']),'text':b['text']} for b in discussion_blocks(body)]
@@ -318,7 +358,7 @@ def save(ws, packet, notes, *, preserve_reading=(), sources=()):
         if previous is None and any(_normalized(note['topic'])==_normalized(n['topic']) for n in current_notes):continue
         topics=note.get('topics',[])
         if not isinstance(topics,list) or len(topics)>30 or any(not isinstance(t,str) or not 1<=len(t.strip())<=80 for t in topics):continue
-        summary=note.get('summary','')
+        summary=formatted_note(note,source=body)
         if not body or not isinstance(summary,str) or len(summary)>1200:summary=''
         paper_id=paper_hub.remember(ws,target,kind='message',ref=answer['id'],item_id=packet['item_id'],
                                     message_id=answer['id'],project_id=packet['project_id'],label='论文讨论')

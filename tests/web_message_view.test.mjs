@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assistantHTML,replyBody,userMessage} from '../lodestar/web/static/message-view.mjs';
 import {markdown} from '../lodestar/web/static/markdown.mjs';
+import {referenceHTML,quoteMarkdown} from '../lodestar/web/static/quote.mjs';
+
+test('quotes keep emphasis across lines, including selections, without activating reference markup',()=>{
+ const text='**第一行\n第二行** 和 `**代码**` <img src=x>';
+ const quote=quoteMarkdown(text);
+ assert.match(replyBody(quote).html,/<blockquote><p><strong>第一行<br>第二行<\/strong> 和 <code>\*\*代码\*\*<\/code>/);
+ assert.match(markdown('  > **A * B**'),/<blockquote><p><strong>A \* B<\/strong>/);
+ assert.match(referenceHTML(quote,true),/^<strong>第一行 第二行<\/strong> 和 `\*\*代码\*\*` &lt;img/);
+ const sent=userMessage({id:1,content:'问题',metadata:{reference_text:quote+'\n> https://example.org'}});
+ assert.match(sent,/<strong>第一行\n&gt; 第二行<\/strong>/);
+ assert.doesNotMatch(sent,/<img|<a href/);
+ assert.doesNotMatch(referenceHTML('```js\n**代码**\n```'),/<strong>/);
+});
 
 test('short and medium replies use compact bubbles and structured or long replies use reading layout',()=>{
  const short='好的，==我记下了==。';

@@ -66,7 +66,7 @@ stateDiagram-v2
 
 | 操作 | 行为 | 实现 |
 | --- | --- | --- |
-| 引用选段 | 将选段加入当前草稿 | `static/quote.mjs` |
+| 引用选段 | 将选段加入当前草稿，保留普通选段里的粗体。展开参考文本可编辑源文，用「加粗」或 Ctrl+B 切换，收起预览和发送后均显示粗体。参考文本中的 HTML、链接和代码保持纯文本，选词解释和摘录仍用原选段 | `static/quote.mjs`、`static/composer.mjs` |
 | 记录选段 | 唯一明确论文直接整理，多篇或来源不明时让用户选择。整理结果进入学习记录 | `static/paper-excerpts.mjs`、`web/paper_clips.py` |
 | 解释术语 | 优先本地词表；需要模型时复用当前配置和有界段落 | `static/term-help.mjs`、`web/term_help.py` |
 | 接收解释 | 校验选词、回答及会话。产品名和普通词隐藏多余缩写全称。失败时提供重试 | `static/term-help.mjs`、`web/term_help.py` |
@@ -108,13 +108,14 @@ stateDiagram-v2
 | 输入或场景 | 可观察结果 |
 | --- | --- |
 | 在月历选中跨天日程中间一天，再切到工程设计 | 当天列表包含该日程；工程目录进入可读专题，源码与回归保留关联。 |
+| 引用内的粗体跨行，或选中回答中的粗体加入参考文本 | 同一段内跨行的成对 `**` 标记正常加粗。收起和重新打开草稿后仍能看到强调，展开可修改标记。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/static/settings.html`、`lodestar/web/static/settings.css`、`lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/workspace.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/response-ui.mjs`、`lodestar/web/static/model-settings.mjs`、`lodestar/web/static/index.html`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs`、`lodestar/web/static/quote.mjs`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/paper_clips.py` |
-| 回归 | `tests/test_web_navigation.py`、`tests/web_navigation.test.mjs`、`tests/web_actions.test.mjs`、`tests/web_response_ui.test.mjs`、`tests/web_message_view.test.mjs`、`tests/web_engineering.test.mjs`、`tests/web_timeline.test.mjs`、`tests/web_composer.test.mjs`、`tests/web_drafts.test.mjs`、`tests/test_term_help.py`、`tests/web_term_help.test.mjs`、`tests/retrieval_status_ui.test.mjs` |
+| 实现 | `lodestar/web/static/settings.html`、`lodestar/web/static/settings.css`、`lodestar/web/navigation.py`、`lodestar/web/static/navigation.mjs`、`lodestar/web/static/workspace.mjs`、`lodestar/web/static/app.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/static/response-ui.mjs`、`lodestar/web/static/model-settings.mjs`、`lodestar/web/static/index.html`、`lodestar/web/static/actions.mjs`、`lodestar/web/static/appearance.js`、`lodestar/web/static/engineering.mjs`、`lodestar/web/static/style.css`、`lodestar/web/term_help.py`、`lodestar/web/static/term-help.mjs`、`lodestar/web/static/retrieval-status.mjs`、`lodestar/web/static/quote.mjs`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/paper_clips.py`、`lodestar/web/static/composer.mjs`、`lodestar/web/static/markdown.mjs` |
+| 回归 | `tests/test_web_navigation.py`、`tests/web_navigation.test.mjs`、`tests/web_actions.test.mjs`、`tests/web_response_ui.test.mjs`、`tests/web_message_view.test.mjs`、`tests/web_engineering.test.mjs`、`tests/web_timeline.test.mjs`、`tests/web_composer.test.mjs`、`tests/web_drafts.test.mjs`、`tests/test_term_help.py`、`tests/web_term_help.test.mjs`、`tests/retrieval_status_ui.test.mjs`、`tests/web_quote.test.mjs` |
 | 日程页及便签 | `lodestar/web/static/agenda.html`、`lodestar/web/static/agenda-page.mjs`、`lodestar/web/static/agenda.mjs`、`lodestar/web/static/agenda.css`、`lodestar/web/agenda.py`、`tests/web_agenda.test.mjs`、`tests/test_calendar.py` |
 
 继续阅读：[工程文档](engineering-design.md)、[小 lolo](companion-design.md)。

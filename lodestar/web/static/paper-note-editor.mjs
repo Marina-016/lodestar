@@ -1,4 +1,8 @@
+import {noteHTML} from './paper-study.mjs';
 import {markdown} from './markdown.mjs';
+import {bindMarkdownBold,toggleMarkdownBold} from './composer.mjs';
+
+const flowchart=['```mermaid','flowchart LR','  A[输入] --> B[处理] --> C[输出]','```'].join('\n');
 
 export function tableMarkdown(headers, rows, divider) {
   const cell = value => value.trim().replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
@@ -50,6 +54,8 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
       <button type="button" class="secondary" data-bold aria-pressed="false" aria-disabled="true"
         aria-keyshortcuts="Control+B Meta+B" title="加粗（Ctrl+B）">加粗</button>
       <button type="button" class="secondary" data-insert-table aria-expanded="false">插入表格</button>
+      <button type="button" class="secondary" data-insert-diagram>插入流程图</button>
+      <button type="button" class="subtle" data-source-mode aria-pressed="false">Markdown</button>
     </div>
     <div class="paper-note-save-actions"><button type="button" class="subtle" data-discard hidden>放弃修改</button>
     <button type="button" class="subtle" data-cancel>稍后再写</button>
@@ -66,9 +72,16 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
     <button type="button" class="secondary" data-restore-draft>接着写这份草稿</button>
   </details>
   <p class="paper-note-edit-error" role="alert" hidden></p>
+  <div class="paper-note-source-editor" hidden>
+    <textarea aria-label="笔记 Markdown 源码" rows="9" spellcheck="false"></textarea>
+    <div class="fineprint">预览</div>
+    <div data-note-preview></div>
+  </div>
   <div class="paper-note-edit-body"></div>`;
   const get=selector=>host.querySelector(selector);
   const content=get('.paper-note-edit-body'), feedback=get('[role=alert]');
+  const sourceEditor=get('.paper-note-source-editor'), sourceField=sourceEditor.querySelector('textarea');
+  const preview=get('[data-note-preview]'), mode=get('[data-source-mode]');
   const tableOptions=get('.paper-note-table-options'), insertTable=get('[data-insert-table]');
   const save=get('[data-save]'), cancel=get('[data-cancel]'), discard=get('[data-discard]'), bold=get('[data-bold]');
   const columns=get('[data-columns]'), rows=get('[data-rows]');
@@ -76,7 +89,7 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
   columns.innerHTML=choices(2,5); columns.value='3';
   rows.innerHTML=choices(1,10); rows.value='2';
   const snapshots=new WeakMap(), initialFields=new WeakMap();
-  let lastBlock=null, savedRange=null, saving=false;
+  let lastBlock=null, savedRange=null, saving=false, loadedBody, previewTimer;
 
   function enable(element,label) {
     element.contentEditable='true';
@@ -143,30 +156,35 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
   const draftStatus=get('.paper-note-draft-status'), olderDraft=get('.paper-note-older-draft');
   const saved=paper ? readPaperDraft(paper,topic) : null;
   const key=paper ? draftKey(paper,topic) : null;
-  let restored=saved?.base===body, conflict=Boolean(saved && !restored);
+  const restored=saved?.base===body;
+  let conflict=Boolean(saved && !restored);
 
   function showDraftStatus(text){
     draftStatus.textContent=text;
     draftStatus.hidden=!text;
   }
   function fillContent(text){
-    lastBlock=null;
+    loadedBody=text;
+    lastBlock=savedRange=null;
     content.replaceChildren();
     const blocks=[];
     markdown(text,null,blocks);
     for(const block of blocks)addBlock(block);
     if(!content.querySelector('[contenteditable="true"]'))addEmpty();
   }
-  function currentBody(){
-    const sections=[...content.children];
-    if(!restored && !sections.some(section=>{
-      const block=snapshots.get(section);
-      return block.inserted || block.fields.some(fieldChanged);
-    }))return body;
+  function serializeSections(sections){
     return sections.map(section=>{
       const block=snapshots.get(section);
       return block.fields.some(fieldChanged) ? serialize(section.firstElementChild,block) : block.source;
     }).filter(Boolean).join('\n\n');
+  }
+  function currentBody(){
+    if(!sourceEditor.hidden)return sourceField.value;
+    const sections=[...content.children];
+    return sections.some(section=>{
+      const block=snapshots.get(section);
+      return block.inserted || block.fields.some(fieldChanged);
+    }) ? serializeSections(sections) : loadedBody;
   }
   function clearDraft(){
     if(!key || conflict)return;
@@ -191,11 +209,12 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
     showDraftStatus('笔记已更新，之前的草稿还在');
     get('[data-restore-draft]').onclick=()=>{
       if(currentBody()!==body){showDraftStatus('请先保存或放弃这次修改，再打开之前的草稿');return;}
-      restored=true;conflict=false;
-      fillContent(saved.body);
+      conflict=false;
+      if(sourceEditor.hidden)fillContent(saved.body);
+      else {sourceField.value=saved.body;renderPreview();}
       olderDraft.hidden=true;
       if(persistDraft())showDraftStatus('已恢复草稿');
-      content.querySelector('[contenteditable="true"]')?.focus();
+      (sourceEditor.hidden ? content.querySelector('[contenteditable="true"]') : sourceField)?.focus();
       mountDiagrams(content);
     };
   }
@@ -227,6 +246,7 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
   }
 
   function toggleBold() {
+    if(!sourceEditor.hidden)return toggleMarkdownBold(sourceField);
     const field=editingField(savedRange);
     if(!field || bold.getAttribute('aria-disabled')==='true')return;
     const selection=window.getSelection();
@@ -239,6 +259,7 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
     }
     // Use the same browser editing history as typing and pasting.
     document.execCommand('bold');
+    persistDraft();
     rememberSelection();
   }
 
@@ -263,12 +284,8 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
   }
   content.addEventListener('paste',addPlainText);
   content.addEventListener('drop',addPlainText);
+  bindMarkdownBold(content,()=>{rememberSelection();toggleBold();});
   content.addEventListener('keydown',event=>{
-    if(!event.isComposing && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='b'){
-      event.preventDefault();
-      rememberSelection();
-      toggleBold();
-    }
     if(event.key==='Enter'&&!event.isComposing&&event.target.matches('th,td,h1,h2,h3,h4,li')){
       event.preventDefault();
       const fields=[...content.querySelectorAll('[contenteditable="true"]')];
@@ -281,6 +298,64 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
     tableOptions.hidden=!show;
     insertTable.setAttribute('aria-expanded',String(show));
   }
+  function renderPreview(){
+    clearTimeout(previewTimer);
+    if(sourceEditor.hidden||!host.isConnected)return;
+    preview.innerHTML=markdown(sourceField.value);
+    mountDiagrams(preview);
+  }
+  function sourceChanged(){
+    persistDraft();
+    clearTimeout(previewTimer);
+    previewTimer=setTimeout(renderPreview,350);
+  }
+  sourceField.oninput=sourceChanged;
+  bindMarkdownBold(sourceField,toggleBold);
+  function switchMode(source){
+    const text=currentBody();
+    showTableOptions(false);
+    sourceEditor.hidden=!source;
+    content.hidden=source;
+    mode.textContent=source?'返回正文':'Markdown';
+    mode.setAttribute('aria-pressed',String(source));
+    if(source){
+      sourceField.value=text;
+      sourceField.focus();
+      sourceField.setSelectionRange(text.length,text.length);
+      bold.setAttribute('aria-disabled','false');
+      bold.setAttribute('aria-pressed','false');
+      renderPreview();
+    }else{
+      clearTimeout(previewTimer);
+      preview.replaceChildren();
+      fillContent(text);
+      mountDiagrams(content);
+      content.querySelector('[contenteditable="true"]')?.focus();
+    }
+  }
+  mode.onclick=()=>switchMode(sourceEditor.hidden);
+  function insertSource(block,label){
+    let at;
+    if(sourceEditor.hidden){
+      const sections=[...content.children];
+      const index=sections.indexOf(lastBlock);
+      const prefix=serializeSections(sections.slice(0,index+1));
+      switchMode(true);
+      if(index>=0 && sourceField.value.startsWith(prefix))at=prefix.length;
+    }
+    at??=sourceField.selectionEnd;
+    const before=sourceField.value.slice(0,at), after=sourceField.value.slice(at);
+    const head=before && !before.endsWith('\n\n')?'\n\n':'';
+    const tail=after && !after.startsWith('\n\n')?'\n\n':'';
+    sourceField.setRangeText(head+block+tail,at,at);
+    const start=at+head.length+block.indexOf(label);
+    sourceField.focus();
+    sourceField.setSelectionRange(start,start+label.length);
+    showTableOptions(false);
+    persistDraft();
+    renderPreview();
+  }
+  get('[data-insert-diagram]').onclick=()=>insertSource(flowchart,'输入');
   insertTable.onclick=()=>{
     const show=tableOptions.hidden;
     showTableOptions(show);
@@ -290,6 +365,7 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
     const heads=Array.from({length:Number(columns.value)},(_,i)=>'列 '+(i+1));
     const data=Array.from({length:Number(rows.value)},()=>heads.map(()=>''));
     const source=tableMarkdown(heads,data);
+    if(!sourceEditor.hidden)return insertSource(source,heads[0]);
     const table=addBlock({html:markdown(source),source,inserted:true},lastBlock);
     if(!table.nextElementSibling)addEmpty(table);
     showTableOptions(false);
@@ -298,12 +374,13 @@ export function editInlineNote(host, trigger, body, saveNote, mountDiagrams, {pa
   };
 
   function finish(newBody) {
+    clearTimeout(previewTimer);
     host.classList.remove('paper-note-editing');
     trigger.hidden=false;
     trigger.textContent=paper&&readPaperDraft(paper,topic) ? '继续编辑' :
       (newBody??body) || topic!=='personal' ? '编辑笔记' : '写笔记';
     if(newBody===undefined)host.replaceChildren(original);
-    else {host.innerHTML=markdown(newBody);mountDiagrams(host);}
+    else {host.innerHTML=noteHTML(newBody);mountDiagrams(host);}
     trigger.focus({preventScroll:true});
   }
   cancel.onclick=()=>{

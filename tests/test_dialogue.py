@@ -39,6 +39,39 @@ class DialogueTests(unittest.TestCase):
     def run_dialogue(self, **kwargs):
         return gather(self.ws, self.llm, kwargs.pop('context', {'message': '研究这个方向', 'papers': []}), **kwargs)
 
+    def test_explicit_paper_search_runs_before_model_and_exposes_real_receipt(self):
+        question = '帮我找几篇 retrieval augmented generation 论文'
+        source = {'source_type':'paper', 'title':'Fixture paper', 'url':'https://arxiv.org/abs/2005.11401',
+                  'abstract':'Retrieval augmented generation.'}
+        for reply, hits, message in [
+            (answer('好，我这就去搜一下。'), {'sources':[source]}, source['url']),
+            (answer('找到一篇候选。'), {'sources':[source]}, '**本轮检索来源**'),
+            (LLMError('Gateway rejected tools', code='request_rejected'), {'sources':[source]}, source['url']),
+            (answer('我去搜。'), {'sources':[], 'error':'arXiv unavailable'}, '没有正常返回'),
+        ]:
+            with self.subTest(message=message):
+                self.llm.dialogue_step.reset_mock()
+                self.llm.dialogue_step.side_effect = [reply]
+                with patch('lodestar.tools.registry.call_tool', return_value=hits) as tool:
+                    result = self.run_dialogue(context={'message':question, 'papers':[]}, max_calls=1)
+                self.assertIn(message, result['answer'])
+                self.assertTrue(result['dialogue_events'][0]['host_initiated'])
+                self.assertEqual(result['dialogue_events'][0]['params']['query'], 'retrieval augmented generation')
+                tool.assert_called_once()
+                self.llm.dialogue_step.assert_called_once()
+
+    def test_literal_paper_search_respects_scope_and_no_retrieval_policy(self):
+        from lodestar.agent.handoff import explicit_paper_query
+        for message in ('不要找 RAG 论文', '刚才那篇找一下', '找一下最近的 RAG 论文',
+                        '把「帮我找检索增强生成论文」翻译成英文', '怎么找 RAG 论文'):
+            self.assertIsNone(explicit_paper_query(message), message)
+        self.assertEqual(explicit_paper_query('请帮我找一些检索增强生成的论文'), '检索增强生成')
+        self.llm.dialogue_step.return_value = answer('按离线范围回答。')
+        with patch('lodestar.tools.registry.call_tool') as tool:
+            self.run_dialogue(context={'message':'搜 RAG 论文','papers':[]},
+                              execution_policy={'external_retrieval':'blocked'})
+        tool.assert_not_called()
+
     def test_blocked_retrieval_is_hidden_and_rejected_even_if_gateway_requests_it(self):
         from lodestar.agent.dialogue import EXTERNAL_RETRIEVAL_TOOLS
         self.llm.dialogue_step.side_effect = [calls(*[

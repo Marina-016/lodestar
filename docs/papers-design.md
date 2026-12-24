@@ -32,7 +32,7 @@ flowchart LR
 | 进入整理 | 回答结束后按知识主题筛选。保留新机制、比较、结果、边界和实质纠正；确认、寒暄、重复解释和进度提示可得到 `notes=[]` |
 | `new_information` | 校验新增原文片段、版本和总量，同主题合并；摘要交付完整知识点 |
 | `learning_state` | 重要理解或疑问的变化须有用户原话 |
-| `structured_review` | 用户明确要求重整表格时，替换对应旧块 |
+| `structured_review` | 用户明确要求按表格或流程图重整，有请求原话、包含完整图表的新来源和待替换的旧块时才替换 |
 | `rewording` / `repeat` | 宿主丢弃重复与换措辞 |
 | 模型调用范围 | 同一次整理请求判断增量和阅读意图，宿主校验来源；允许用省略成对加粗标记的文字匹配原句 |
 
@@ -55,6 +55,10 @@ flowchart TD
 | --- | --- | --- |
 | 值得保留的内容 | 必须说明机制、比较、结果、边界或纠正类型、具体信息增量，提供当前所选原文中的新增要点依据；原文重复由宿主拦截，改措辞/换比喻不算增量 | 每轮回答必须有一条笔记，或出现术语就值得记 |
 | 知识主题正文 | 每次最多选择6个新来源块，合并后最多8块、6000字符。每次新增的摘要最多1200字符 | 论文原文的逐字引用 |
+| 复习版式 | 自动笔记、选段整理和对话补记按知识点分段，并列要点用列表，对比优先用 Markdown 表格，有明确顺序或分支的多步过程优先用 Mermaid 流程图。简单结论可直接写一句 | 为凑图表补猜测的步骤、数据或因果 |
+| 图表生成 | 自动讨论和选段整理在同一次模型请求中返回对比表、顺序步骤、判断和分支路径。按位置生成节点并连接相邻步骤，各条路径从同一个判断节点出发。旧连线格式要求只有一个起点且所有节点可达。无效或超出篇幅的图表跳过，保留正文 | 为补图追加模型请求或猜测孤立节点之间的关系 |
+| 图文一致 | 分支说明与图共用同一组条件和动作。对照本条笔记所选来源，核对正文、表格和图中的阈值或数值比较。只有同一边界、同一方向的等号含义唯一时才校正严格或包含等号的写法。手写内容不自动修改 | 自动判断所有事实是否正确，或在来源有歧义时补猜等号 |
+| 回看旧笔记 | 长篇纯文字可按句分段显示。自动摘要缺少某类图表、对应来源组仍完整且有篇幅时，附上所选来源中的完整表格或 Mermaid 图。手动改写过的部分保持原样 | 批量重写历史记录或恢复已移除的来源 |
 | 我的理解与疑问 | 只保存重要的未解点或用户明确理解变化所对应的短原话，至多180字符；普通问题原句不自动收录 | 全量保存用户说过的话，或由模型代写用户表达 |
 | 讨论状态 | 已讨论、待厘清、用户自述；后两者需要当前用户原话支持，否则回到已讨论 | 已掌握、已实践或已采用 |
 | 阅读进度 | lolo 根据用户本轮明确的学习计划、正在阅读、已读完或归档意图自动填写，需逐字用户依据与有效修订；一般学习讨论将待整理/待学转为在学 | 把助手读完、转述、假设或讲解结束当作用户读完；升级掌握自评 |
@@ -93,8 +97,8 @@ flowchart TD
 | 继续学这篇 | 顶部唯一主操作，携带论文引用回到原对话，仍由用户填写问题，不自动发消息 |
 | 回顾学过的主题 | 默认进入“学习记录”；按稳定主题而非聊天轮次展示，全部收起，最近更新标为最近，待厘清状态就地显示；一次展开一条 |
 | 查看原始问答 | 可查看原始讨论链接和有效摘录；存在有证据的重要用户表达时可展开查看 |
-| 看自己写的内容 | 个人笔记独立呈现，支持表格与 Markdown 格式 |
-| 编辑学习笔记 | 展开主题后点击「编辑笔记」，也可编辑「我的笔记」。在正文和表格单元格内直接修改文字，可插入表格，或选中文字后点「加粗」（Ctrl+B）。保存后保留原始讨论链接，取消可回到原文 |
+| 看自己写的内容 | 个人笔记独立呈现，支持表格、流程图与 Markdown 格式 |
+| 编辑学习笔记 | 讨论笔记、整理后的选段和「我的笔记」均可原位编辑。正文、引用和表格单元格支持「加粗」（Ctrl+B）。「插入表格」可选行列数。「插入流程图」打开 Markdown 编辑并选中示例节点，可改源码、看预览或返回正文继续编辑。保存后保留原始讨论链接 |
 | 查阅或编辑论文资料 | “论文资料”显示书目信息、关键词、来源与项目，可复制简明引用。日期明确区分首次预印本、正式发表和仅有的发表年份 |
 | 查看或调整学习进度 | “学习记录”顶部显示学习状态、掌握程度和最近学习日期，状态与自评按需展开 |
 | 核对证据与引用指标 | 有可读的学习依据或相关对话时，在「学习记录」内可展开查看。「论文资料」内可展开引用指标，并提示查询状态 |
@@ -145,12 +149,14 @@ flowchart TD
 | 输入或场景 | 可观察结果 |
 | --- | --- |
 | 用户把候选论文加入项目并补笔记 | 论文与项目关联可追溯，读过的证据和仅有的摘要区分，重复请求有可核对回执。 |
+| 在引用中加粗，插入表格和流程图，保留草稿后再保存 | 恢复草稿、切换 Markdown 和重开笔记都保留引用强调、单元格与图表，能查看图表代码。 |
+| 自动笔记依据“达到阈值直接返回，低于阈值重新识别”生成 | 等于阈值归入直接返回路径。保存后重新打开，正文、表格与流程图的条件一致，所有步骤均可从起点到达。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/web/study_reader.py`、`lodestar/web/static/study-reader.mjs`、`lodestar/web/paper_hub.py`、`lodestar/web/paper_notes.py`、`lodestar/agent/exposure.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tools.py`、`lodestar/web/http_routes.py`、`lodestar/memory/papers.py`、`lodestar/web/static/paper-detail.mjs`、`lodestar/web/static/paper-study.mjs`、`lodestar/web/static/paper-note-editor.mjs`、`lodestar/web/static/library.mjs`、`lodestar/web/static/library.css`、`lodestar/web/static/library-views.mjs`、`lodestar/web/paper_clips.py`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/research.py`、`lodestar/agent/candidate.py`、`lodestar/web/background.py`、`lodestar/agent/watch.py` |
-| 回归 | `tests/test_study_reader.py`、`tests/web_study_reader.test.mjs`、`tests/test_paper_hub.py`、`tests/test_paper_impact.py`、`tests/test_research_workbench.py`、`tests/test_watch.py`、`tests/test_user_paper_urls.py`、`tests/test_paper_notes.py`、`tests/web_paper_study.test.mjs`、`tests/web_paper_detail.test.mjs`、`tests/test_web.py` |
+| 实现 | `lodestar/web/study_reader.py`、`lodestar/web/static/study-reader.mjs`、`lodestar/web/paper_hub.py`、`lodestar/web/paper_notes.py`、`lodestar/agent/exposure.py`、`lodestar/agent/note_format.py`、`lodestar/web/chat_runs.py`、`lodestar/web/tools.py`、`lodestar/web/http_routes.py`、`lodestar/memory/papers.py`、`lodestar/web/static/paper-detail.mjs`、`lodestar/web/static/paper-study.mjs`、`lodestar/web/static/paper-note-editor.mjs`、`lodestar/web/static/library.mjs`、`lodestar/web/static/library.css`、`lodestar/web/static/library-views.mjs`、`lodestar/web/paper_clips.py`、`lodestar/web/static/paper-excerpts.mjs`、`lodestar/web/static/message-view.mjs`、`lodestar/web/research.py`、`lodestar/agent/candidate.py`、`lodestar/web/background.py`、`lodestar/agent/watch.py`、`lodestar/web/static/composer.mjs`、`lodestar/web/static/diagrams.mjs`、`lodestar/web/static/markdown.mjs`、`lodestar/web/static/quote.mjs` |
+| 回归 | `tests/test_study_reader.py`、`tests/web_study_reader.test.mjs`、`tests/test_paper_hub.py`、`tests/test_paper_impact.py`、`tests/test_research_workbench.py`、`tests/test_watch.py`、`tests/test_user_paper_urls.py`、`tests/test_paper_notes.py`、`tests/web_paper_study.test.mjs`、`tests/web_paper_detail.test.mjs`、`tests/test_web.py`、`tests/web_composer.test.mjs`、`tests/web_diagrams.test.mjs` |
 
 继续阅读：[检索可靠性](retrieval-reliability.md)、[研究实验](experiments-design.md)。

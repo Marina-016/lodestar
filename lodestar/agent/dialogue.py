@@ -11,7 +11,8 @@ from lodestar.tools import registry
 from lodestar.llm import LLMError
 from lodestar.time_context import TIME_POLICY, clock_context, time_system
 from lodestar.agent.paper_recommendations import normalize_arxiv_url, user_papers
-from lodestar.agent.handoff import calendar_write_promised, retrieval_requested, pending_lookup, promise_only, generic_paper_browse, clarification, lookup_text
+from lodestar.agent.handoff import (calendar_write_promised, retrieval_requested, pending_lookup, promise_only,
+    generic_paper_browse, clarification, lookup_text, explicit_paper_query)
 from lodestar.agent.evidence import assess, answer_context, merge_sources, publication_lookup_fresh, verify_publication
 from lodestar.agent.metric_comparison import TOOL as METRIC_COMPARISON, has_comparison_evidence, reconcile_measurement_prose
 from lodestar.agent.rate_comparison import (RATE_TOOL, EXTRACT_RATES, TOOL as RATE_COMPARISON,
@@ -583,8 +584,9 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
     # Free-form requests (including negations) stay in the ordinary model loop.
     study = re.fullmatch(r'精读 (https://arxiv\.org/abs/\d{4}\.\d{4,5}(?:v[1-9]\d*)?)', context['message'].strip())
     lookup_title = None if study else context.get('named_paper_lookup')
+    paper_query = None if study or lookup_title or blocked else explicit_paper_query(context['message'])
     recommend_new = not study and not lookup_title and context.get('paper_recommendation', {}).get('discover_new', False)
-    dynamic_sources = () if blocked or study or recommend_new or lookup_title else _dynamic_sources(context.get('message', ''))
+    dynamic_sources = () if blocked or study or recommend_new or lookup_title or paper_query else _dynamic_sources(context.get('message', ''))
     system = SYSTEM + ('\nHost execution policy: external retrieval is blocked for this run. '
         'Use existing knowledge/local context, disclose what needs verification. '
         'This does not disable the model API itself.' if blocked else '')
@@ -670,6 +672,13 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             {'action': 'discover_papers', 'query': '', 'kind': 'recent', 'days': 30}, check_cancel=check_cancel)
         events.append({'action': 'discover_papers', 'params': params, 'result': result, 'cost': 1,
                        'executed': True, 'host_initiated': True})
+    if paper_query and max_calls > 0 and not context.get('retry_evidence'):
+        if on_progress:
+            on_progress('search_papers')
+        params, result = _execute(ws, context, project_id, allowed_urls,
+            {'action':'search_papers','query':paper_query}, check_cancel=check_cancel)
+        events.append({'action':'search_papers','params':params,'result':result,'cost':1,
+                       'executed':True,'host_initiated':True})
     # Freshness wording is explicit permission for a bounded lookup now, not a
     # subscription or a background job. Reserve at most two normal operations.
     for source in (() if context.get("retry_evidence") else dynamic_sources[:max_calls]):
@@ -684,7 +693,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
     if history and history[-1] == {'role': 'user', 'content': context['message']}:
         history.pop()
     context['history'] = history
-    needs_retrieval = not blocked and (recommend_new or retrieval_requested(context['message'], history, context.get('reference_text', '')))
+    needs_retrieval = not blocked and (paper_query or recommend_new or retrieval_requested(context['message'], history, context.get('reference_text', '')))
     action_repair = False
     protocol_repair = False
     saved = {**answer_context(context), 'project_available': project_id is not None}
@@ -752,6 +761,11 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         if validate and validate(text):
             raise LLMError('Saved file claim has no owned ready artifact', code='artifact_unverified', role='conversation')
         answer, suggested_prompts = _answer_and_suggested_prompts(text)
+        if paper_query:
+            _, found = paper_search_results()
+            if found and not any(url in answer for url in found):
+                links = '\n'.join(f"- [{p.get('title') or url}]({url})" for url,p in list(found.items())[:5])
+                answer += '\n\n**本轮检索来源**\n\n'+links
         if not suggested_prompts:suggested_prompts=context.get('suggested_prompts',[])
         reconcile = (extra_tools or {}).get('manage_schedule', {}).get('reconcile_answer')
         if reconcile and any(e['action']=='manage_schedule' and e.get('executed',True) and not e['result'].get('error') and e['params'].get('action') in ('create','update') for e in events):
@@ -825,6 +839,32 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         if isinstance(observation, dict):
             model_calls.append(dict(observation))  # Metadata only, never raw reasoning.
 
+    def paper_search_results():
+        searches = [e for e in events if e['action'] in {'search_papers','discover_papers'}
+                    and e.get('executed', True)]
+        sources = {}
+        for event in searches:
+            for source in event['result'].get('sources', []):
+                sources.setdefault(source['url'], source)
+        return searches, sources
+
+    def saved_paper_search():
+        """Keep actual results visible when the model fails to finish the reply."""
+        if not paper_query:
+            return None
+        searches, sources = paper_search_results()
+        if not searches:
+            return None
+        if sources:
+            text = '已找到以下候选论文。可以打开摘要核对是否符合你的主题。\n\n'
+            text += '\n'.join(f"- [{p.get('title') or url}]({url})" for url,p in list(sources.items())[:5])
+        elif all(e['result'].get('error') for e in searches):
+            text = '已请求论文检索，但来源暂时没有正常返回。稍后可以再试。'
+        else:
+            text = '已执行论文检索，当前查询没有返回可用候选。'
+        emit(('\n\n' if delivered else '') + text)
+        return answered(text, 'paper_search_receipt')
+
     try:
         while spent < max_calls:
             checkpoint()
@@ -891,6 +931,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                     + (EXTRACT_RATES if rate_question else '')})
                 continue
             if protocol_error:
+                if (receipt := saved_paper_search()) is not None:
+                    return receipt
                 if protocol_repair:
                     if context['candidates'] or context['papers']:
                         break  # Synthesize collected evidence without replaying tools.
@@ -960,6 +1002,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                     calls=[b for b in repaired['content'] if b['type']=='tool_use']
                     if not calls:
                         raise LLMError('Required calendar tool call was not returned',code='action_incomplete',role='conversation')
+                elif paper_query and (promise_only(answer) or pending_lookup(answer) is not None) and (receipt := saved_paper_search()) is not None:
+                    return receipt
                 elif attempted and (finished := finish_lookup(answer)) is not None:
                     return finished
                 elif missing_action or empty_promise:
@@ -1130,6 +1174,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         observe_model(); checkpoint()
         blocks = final['content']
         if any(b['type']=='protocol_error' for b in blocks):
+            if (receipt := saved_paper_search()) is not None:
+                return receipt
             if not protocol_repair:
                 protocol_repair=True
                 checkpoint()
@@ -1147,6 +1193,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                 context['protocol_recovery']={'status':'evidence_only','tools_replayed':False}
         text = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
         if text and not any(b['type'] == 'tool_use' for b in blocks):
+            if paper_query and (promise_only(text) or pending_lookup(text) is not None) and (receipt := saved_paper_search()) is not None:
+                return receipt
             finished = finish_lookup(text)
             if finished is not None:
                 return finished
@@ -1167,6 +1215,10 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             checkpoint()
         except LLMError as stopped:
             error = stopped
+        if error.code in {'tool_protocol','action_incomplete','request_rejected','transport_error','empty_response'}:
+            receipt = saved_paper_search()
+            if receipt is not None:
+                return receipt
         error.dialogue_context = context
         context['model_calls'] = model_calls
         error.partial_answer = '' if error.code in ('action_incomplete','tool_protocol') else ''.join(delivered)

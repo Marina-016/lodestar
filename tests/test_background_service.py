@@ -16,7 +16,7 @@ class BackgroundServiceTests(unittest.TestCase):
  def test_real_offline_background_process_status_and_graceful_stop(self):
   with tempfile.TemporaryDirectory(prefix='lodestar-service-') as tmp:
    root=Path(tmp)
-   with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+   port=0  # Exercise the launcher path where the OS picks a free port.
    # Avoid Windows venv redirector: own and wait on the real interpreter process.
    env=dict(os.environ,PYTHONPATH=os.pathsep.join(sys.path),PYTHONIOENCODING='utf-8')
    executable=getattr(sys,'_base_executable',sys.executable)
@@ -29,6 +29,7 @@ class BackgroundServiceTests(unittest.TestCase):
      if child.poll() is not None:break
      time.sleep(.05)
     self.assertTrue(value['running'],'isolated process did not become ready')
+    self.assertGreater(value['port'],0)
     self.assertEqual(value['pid'],child.pid)
     self.assertNotIn('token',value)
     self.assertTrue(background.stop(root)['stopping'])

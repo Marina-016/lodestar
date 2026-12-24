@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderedListBreak} from '../lodestar/web/static/composer.mjs';
+import {boldEdit,orderedListBreak} from '../lodestar/web/static/composer.mjs';
+
+test('bold toggles preserve quote markers, whitespace and blank lines',()=>{
+  const original='> 第一行\n>\n> 第二行 ';
+  const marked=boldEdit(original,0,original.length).replacement;
+  assert.equal(marked,'> **第一行**\n>\n> **第二行** ');
+  assert.equal(boldEdit(marked,0,marked.length).replacement,original);
+  assert.deepEqual(boldEdit('> **结论**',4,6),{start:2,end:8,replacement:'结论'});
+  assert.deepEqual(boldEdit('> ',2,2),{start:2,end:2,replacement:'****'});
+});
 
 function newline(text,start=text.length,end=start){
   const edit=orderedListBreak(text,start,end);

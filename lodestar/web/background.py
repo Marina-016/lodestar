@@ -84,7 +84,12 @@ def start(root,port=8124,*,offline=False):
     with workspace_lease(root/'background-controller.db'):
         current=status(root)
         if current['running']:return current
-        command=[sys.executable,'-m','lodestar.web.background','run','--data-dir',str(root),'--port',str(port)]
+        executable=Path(sys.executable)
+        if os.name=='nt' and executable.name.lower()=='pythonw.exe':
+            console=executable.with_name('python.exe')
+            if console.is_file():
+                executable=console
+        command=[str(executable),'-m','lodestar.web.background','run','--data-dir',str(root),'--port',str(port)]
         if offline:command.append('--offline')
         options={'creationflags':subprocess.DETACHED_PROCESS|subprocess.CREATE_NEW_PROCESS_GROUP|subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {'start_new_session':True}
         with (root/'background-service.log').open('ab') as log:
@@ -138,7 +143,7 @@ def autostart(root,port,enabled):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['start','stop','status','run','autostart-on','autostart-off'])
     p.add_argument('--data-dir',type=Path,required=True);p.add_argument('--port',type=int,default=8124);p.add_argument('--offline',action='store_true');a=p.parse_args(argv)
-    if not 1<=a.port<=65535:raise ValueError('端口无效')
+    if not (0 if a.action=='run' else 1)<=a.port<=65535:raise ValueError('端口无效')
     if a.action=='run':
         from lodestar.web.server import serve
         from lodestar.config import Config

@@ -1,10 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discussionNotesHTML,paperEvidenceHTML} from '../lodestar/web/static/paper-study.mjs';
+import {discussionNotesHTML,paperEvidenceHTML,clipHTML,noteHTML} from '../lodestar/web/static/paper-study.mjs';
 import {paperDetail} from '../lodestar/web/static/paper-detail.mjs';
 import {tableMarkdown} from '../lodestar/web/static/paper-note-editor.mjs';
 import {markdown} from '../lodestar/web/static/markdown.mjs';
 const studyPanel=value=>paperDetail({...value,paper:{id:1,...value.paper},projects:[]});
+
+test('discussion, selected and personal notes display quoted bold, tables and editable diagrams together',()=>{
+ const diagram='```mermaid\nflowchart LR\n  A[编码] --> B[解码]\n```';
+ const note=['> **关键结论**',tableMarkdown(['方法','结果'],[['A','B']]),diagram].join('\n\n');
+ for(const html of [discussionNotesHTML({notes:[{id:1,note}]}),clipHTML({id:1,status:'ready',note}),
+     studyPanel({paper:{study:{status:'reading',mastery:'unknown',note}}})]){
+  assert.match(html,/<blockquote><p><strong>关键结论<\/strong>/);
+  assert.match(html,/<td>A<\/td><td>B<\/td>/);
+  assert.match(html,/<figure class="diagram-card">/);
+ }
+ const blocks=[];
+ markdown(note,null,blocks);
+ assert.equal(blocks[2].source,diagram);
+ assert.match(blocks[0].children[0].html,/<strong>关键结论<\/strong>/);
+ const long='第一步提取特征。第二步对齐序列。'.repeat(16);
+ assert.match(noteHTML(long),/<\/p><p>/);
+ assert.equal(noteHTML(long).replace(/<\/?p>/g,''),long);
+ assert.equal(noteHTML(diagram+'\n\n'+long),markdown(diagram+'\n\n'+long));
+ assert.equal(noteHTML(long+'\n\n'+note),noteHTML(long)+markdown(note));
+});
 
 test('study notes, observations and origin identifiers cannot inject markup',()=>{
  const attack='<img src=x onerror=alert(1)>';

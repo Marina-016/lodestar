@@ -1,4 +1,45 @@
 // Plain-text composer editing. No requests or conversation state.
+export function boldEdit(value,start,end){
+  if(start>=2 && value.slice(start-2,start)==='**' && value.slice(end,end+2)==='**'){
+    start-=2;
+    end+=2;
+  }
+  const lines=value.slice(start,end).split('\n');
+  const parts=lines.map(line=>line.match(/^((?:[ \t]*>[ \t]?)*[ \t]*)(.*?)([ \t]*)$/s));
+  const marked=text=>text.length>=4 && text.startsWith('**') && text.endsWith('**');
+  const remove=parts.every(([,,text])=>!text||marked(text));
+  const replacement=start===end ? '****' : parts.map(([,prefix,text,tail])=>{
+    if(!text)return prefix+tail;
+    const body=remove ? text.slice(2,-2) : marked(text) ? text : '**'+text+'**';
+    return prefix+body+tail;
+  }).join('\n');
+  return {start,end,replacement};
+}
+
+export function toggleMarkdownBold(field) {
+  const {value,selectionStart,selectionEnd}=field;
+  const {start,end,replacement}=boldEdit(value,selectionStart,selectionEnd);
+  field.focus();
+  if(field.maxLength>=0 && value.length+replacement.length-(end-start)>field.maxLength)return false;
+  field.setSelectionRange(start,end);
+  if(!document.execCommand(replacement?'insertText':'delete',false,replacement)){
+    field.setRangeText(replacement,start,end);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  const offset=start===end?2:0;
+  field.setSelectionRange(start+offset,start+replacement.length-offset);
+  return true;
+}
+
+export function bindMarkdownBold(field,toggle){
+  field.addEventListener('keydown',event=>{
+    if(!event.isComposing && !event.altKey && !event.shiftKey && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==='b'){
+      event.preventDefault();
+      toggle();
+    }
+  });
+}
+
 function listItem(line){
   const match=/^([ \t]*)(\d+)([.)、．])([ \t]*)(.*)$/.exec(line);
   if(!match||!Number.isSafeInteger(Number(match[2])+1))return null;

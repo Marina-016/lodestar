@@ -128,11 +128,12 @@ export function mountDiagrams(root) {
     render(source).then(result => {
       if (!card.isConnected) return;
       value = result;
-      const image = new Image(); image.alt='根据回答内容绘制的示意图';
+      const inNote=Boolean(card.closest('[data-note-content]'));
+      const image = new Image(); image.alt=inNote?'笔记中的示意图':'根据回答内容绘制的示意图';
       image.src=dataUrl(value.svg); image.width=value.width; image.height=value.height;
       preview.replaceChildren(image);
       for (const button of card.querySelectorAll('button[disabled]')) button.disabled=false;
-      status.textContent='AI 生成示意图';
+      status.textContent=inNote?'Mermaid 图表':'AI 生成示意图';
     }).catch(error => {
       if (!card.isConnected) return;
       status.textContent='图表未能显示';

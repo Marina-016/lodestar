@@ -60,13 +60,12 @@ function localHistoryUrl(value) {
   return [...params.keys()].every(k=>["item","message"].includes(k)) && /^[a-zA-Z0-9_-]+$/.test(params.get("item") || "") && /^[1-9][0-9]*$/.test(params.get("message") || "") ? value : "";
 }
 function inline(text, links) {
-  text = linkRow(text);
   const token =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![=\\A-Za-z0-9_])==(?=[^\s=])(?:(?!==)[^\n])+?(?<![\s=])==(?!=|[A-Za-z0-9_])|<\[[^\]\n]+\]\([^\s)]+\)>|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
+    /(`[^`\n]+`|\*\*(?:[^*]|\*(?!\*))+\*\*|(?<![=\\A-Za-z0-9_])==(?=[^\s=])(?:(?!==)[^\n])+?(?<![\s=])==(?!=|[A-Za-z0-9_])|<\[[^\]\n]+\]\([^\s)]+\)>|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>]+)/g;
   let out = "",
     cursor = 0;
   for (const match of text.matchAll(token)) {
-    out += escape(text.slice(cursor, match.index));
+    out += escape(text.slice(cursor, match.index)).replaceAll("\n","<br>");
     const part = match[0];
     if (part.startsWith("`"))
       out += `<code>${escape(part.slice(1, -1))}</code>`;
@@ -93,7 +92,7 @@ function inline(text, links) {
     }
     cursor = match.index + part.length;
   }
-  return out + escape(text.slice(cursor));
+  return out + escape(text.slice(cursor)).replaceAll("\n","<br>");
 }
 function listItem(line) {
   const match=/^[ \t]*(?:([-*+])|(\d{1,9})[.)、．])[ \t]+(.*)$/.exec(line);
@@ -112,7 +111,7 @@ function tableCells(line) {
   return cells.map(cell=>cell.trim());
 }
 export function markdown(source, links = null, blocks = null) {
-  const renderInline = (text) => inline(text, links);
+  const renderInline = (text) => inline(linkRow(text), links);
   const math=extractMath(source);
   const lines = math.source
     .replace(/\r/g, "")
@@ -125,7 +124,7 @@ export function markdown(source, links = null, blocks = null) {
   };
   const flush = () => {
     if (p.length) {
-      append(`<p>${p.map(renderInline).join("<br>")}</p>`,paragraphStart,paragraphStart+p.length);
+      append(`<p>${inline(p.map(linkRow).join("\n"),links)}</p>`,paragraphStart,paragraphStart+p.length);
       p = [];
     }
   };
@@ -195,20 +194,19 @@ export function markdown(source, links = null, blocks = null) {
       }
       i--;
       append(html+`</${tag}>`,startLine,i+1);
-    } else if (/^>\s?/.test(line)) {
+    } else if (/^ {0,3}>/.test(line)) {
       flush();
       const quoted = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) {
-        quoted.push(lines[i].replace(/^>\s?/, ""));
+      while (i < lines.length && /^ {0,3}>/.test(lines[i])) {
+        quoted.push(lines[i].replace(/^ {0,3}>[ \t]?/, ""));
         i++;
       }
       i--;
       // A copied prompt is often one multi-line quote. Reparse its contents so
       // headings, dividers and fenced code remain structural rather than raw text.
       const inner = quoted.join("\n");
-      const html = markdown(inner, links);
-      const children = [];
-      if(blocks)markdown(inner,null,children);
+      const children = blocks ? [] : null;
+      const html = markdown(inner, links, children);
       append(`<blockquote>${html}</blockquote>`,startLine,i+1,{children},
         blocks ? `<blockquote>${children.map(block=>block.html).join("")}</blockquote>` : undefined);
     } else if (!line.trim()) flush();

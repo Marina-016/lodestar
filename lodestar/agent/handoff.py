@@ -1,7 +1,7 @@
 """Small execution checks; the model still resolves topics and writes queries."""
 import re
 
-_NEGATED = re.compile(r'(?:不用|不要|无需|别|不必|不再)(?:再|重新|继续)?(?:搜|查|检索|联网)|不联网|\b(?:do not|don.t|no need to) (?:search|browse|look up)\b', re.I)
+_NEGATED = re.compile(r'(?:不用|不要|无需|别|不必|不再)(?:再|重新|继续|帮我|给我|去|\s){0,3}(?:搜|查|检索|联网|找)|不联网|\b(?:do not|don.t|no need to) (?:search|browse|look up)\b', re.I)
 _REQUEST = re.compile(r'(?:搜|检索|查|找).{0,14}(?:论文|文献|资料|网页|新闻|消息|信息)|(?:去|帮我|请|你|再|先|现在|赶紧).{0,6}(?:搜|检索|查一下|查下)|\b(?:search for|look up|find (?:a |the |some )?papers?)\b', re.I)
 _SHORT_SEARCH = re.compile(r'^(?:请|你|帮我|给我|再|先|现在|赶紧|去|那|就|继续|一下|呀|啊|吧|喵|哦|搜|查|检索|找|[\s，。！!?？])+$')
 _AGREEMENT = re.compile(r'^(?:ok|okay|好|好的|嗯|嗯嗯|行|可以|继续|去吧)[呀啊吧呢～~!！。\s]*$', re.I)
@@ -95,3 +95,19 @@ def clarification(text, history):
     # With no preceding exchange there is no topic to recover. Asking for it
     # is useful; asking again after the user supplied it is not execution.
     return not history and bool(re.search(r'什么(?:方向|主题)|哪个(?:方向|主题)|哪篇|which|what topic', text, re.I))
+
+
+def explicit_paper_query(message):
+    """Recognize a standalone paper search with a literal topic."""
+    text = lookup_text(message).rstrip('。！!？? ')
+    match = re.fullmatch(
+        r'(?:请|帮我|给我|能不能|可以|麻烦|再|先|\s)*'
+        r'(?:搜索|搜|查找|检索|找)(?:一下|一些|几篇|一篇|篇|些|\s)*'
+        r'(?:(?:关于|有关)\s*)?([\w .+/-]{2,100}?)(?:相关的?|方面的?|的)?\s*(?:论文|文献)', text)
+    if not match:
+        return None
+    topic = match[1].strip()
+    if (re.search(r'刚才|刚刚|前面|上面|这个|那个|它|最近|最新|今年|去年|经典|\d{4}年', topic)
+            or topic in {'相关','关于','有关','关于的','更多','其他','其它','几篇','一些'}):
+        return None
+    return topic

@@ -17,6 +17,7 @@ from lodestar.web.server import WebApp
 from lodestar.web.server import make_server
 from lodestar.web.tools import assistant_tools
 from lodestar.agent.exposure import record_exposure,discussion_blocks
+from lodestar.agent.note_format import formatted_note
 
 PAPER={'url':'https://arxiv.org/abs/2611.12345','title':'OCR 学习论文','source_type':'paper'}
 QUESTION='CTC 和自回归识别有什么区别？这个机制我还没听懂。'
@@ -28,11 +29,68 @@ PAPER_REFERENCE = '论文资料（用户明确引用；以下是元数据，不�
 
 
 class PaperNotesTests(unittest.TestCase):
+    def test_structured_note_builds_editable_table_and_branching_diagram(self):
+        data={'summary':'按置信度选择路径。','table':[['路线','特点'],['甲','快 | 并行'],['乙','慢']],
+              'flowchart':[['输入','','判断'],['判断','>=阈值','甲'],['判断','<阈值','乙']]}
+        text=formatted_note(data)
+        self.assertIn('| 路线 | 特点 |\n| --- | --- |\n| 甲 | 快 \\| 并行 |',text)
+        self.assertIn('```mermaid\nflowchart TD',text)
+        self.assertEqual(text.count('N1{"判断"}'),1)
+        self.assertIn('N1 -->|"≥阈值"| N2',text)
+        self.assertIn('N1 -->|"＜阈值"| N3',text)
+        self.assertEqual(formatted_note({**data,'summary':text}),text)
+        self.assertEqual(formatted_note({**data,'note':data['summary']},'note',6000),text)
+        self.assertEqual(formatted_note(data,limit=10),data['summary'])
+        self.assertEqual(formatted_note({**data,'table':[['A','B'],['C']],'flowchart':[['A','',None]]}),data['summary'])
+        self.assertNotIn('```mermaid',formatted_note({**data,'flowchart':[['A','','B'],['C','','D']]}))
+
+    def test_ordered_flow_connects_all_steps_and_shares_conditions_with_text_and_table(self):
+        answer='先编码，再快速解码。置信度达到阈值时直接返回，低于阈值时先复核再返回。'
+        data={**NOTE,'block_ids':[0],'value_quote':'置信度达到阈值时直接返回',
+              'summary':'置信度高于阈值时直接返回，低于阈值时先复核。',
+              'table':[['条件','操作'],['>阈值','返回'],['低于阈值','复核']],
+              'flowchart':{'steps':['编码','快速解码','判断置信度是否达到阈值'],
+                           'decision':'整行置信度是否达到阈值',
+                           'branches':[['置信度 ≥ 阈值','返回'],['置信度 < 阈值','复核','返回']]}}
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws,answer=answer+'\n\n另一方法高于阈值时通过。')
+            saved=self.save(ws,packet,[data])[0]
+            note=paper_notes.topic(ws,saved['paper_id'],saved['topic_id'])
+            text=note['note']
+            self.assertEqual(text,formatted_note({**data,'note':data['summary']},'note',6000,source=answer))
+            self.assertIn('置信度不低于阈值时直接返回',text)
+            self.assertIn('| ≥阈值 | 返回 |',text)
+            self.assertNotIn('高于阈值',text)
+            self.assertNotIn('- **',text)
+            self.assertIn('N2{"整行置信度是否达到阈值"}',text)
+            self.assertIn('N0 --> N1\n  N1 --> N2',text)
+            self.assertIn('N2 -->|"置信度 ≥ 阈值"| N3',text)
+            self.assertIn('N2 -->|"置信度 ＜ 阈值"| N4\n  N4 --> N5',text)
+            self.assertEqual(text.count('["返回"]'),2)
+            self.assertEqual(note['value_quote'],data['value_quote'])
+
+    def test_flow_conditions_preserve_strict_bounds_and_never_infer_an_ambiguous_equality(self):
+        data={'summary':'按分数判断。','flowchart':{'decision':'分数','branches':[
+            ['≥0.8','通过'],['<0.8','复核']]}}
+        text=formatted_note(data,source='分数大于0.8通过，不超过0.8复核。')
+        self.assertIn('- **>0.8**，通过',text)
+        self.assertIn('- **≤0.8**，复核',text)
+        self.assertIn('N0 -->|"＞0.8"| N1',text)
+        self.assertIn('N0 -->|"≤0.8"| N2',text)
+        self.assertIn('**≥0.8**',formatted_note(data,source='甲大于0.8，乙不低于0.8。'))
+        for flow in ({'steps':['A',None]}, {'decision':'判断','branches':[['甲','A'],['甲','B']]},
+                     [['A','','B'],['C','','D'],['D','','C']],{'steps':['A']*17}):
+            self.assertEqual(formatted_note({**data,'flowchart':flow}),data['summary'])
+        linear=formatted_note({'summary':'循环两次。','flowchart':{'steps':['执行','复核','执行']}})
+        self.assertIn('N0 --> N1\n  N1 --> N2',linear)
+
     def test_ordinary_followup_persists_a_summary_without_reselecting_the_paper(self):
         from unittest.mock import Mock
         calls=[]
         client=Mock()
         def audit(role,system,payload,**kwargs):
+            self.assertIn('Markdown 表格',system)
+            self.assertIn('"flowchart":{"steps":[',system)
             calls.append(json.loads(payload))
             return {'items':[],'notes':[dict(NOTE,summary='CTC 使用序列对齐，Attention 逐步生成。')]}
         client.complete_json.side_effect=audit
@@ -205,11 +263,41 @@ class PaperNotesTests(unittest.TestCase):
             _,_,reply,packet=self.pair(ws)
             prose='CTC 聚合对齐路径，自回归解码器逐步生成输出。'
             pid=self.save(ws,packet,[{**NOTE,'summary':prose}])[0]['paper_id']
-            self.assertEqual(paper_notes.catalog(ws,pid)['notes'][0]['note'],prose)
+            self.assertEqual(paper_notes.catalog(ws,pid)['notes'][0]['note'],prose+'\n\n'+ANSWER.split('\n\n')[1])
             _,_,_,repeat=self.pair(ws)
             self.assertEqual(self.save(ws,repeat),[])
             ws.conn.execute('UPDATE messages SET content=? WHERE id=?',('回答已修订',reply['id']))
             self.assertEqual(paper_notes.catalog(ws,pid)['total'],0)
+
+    def test_summary_retains_missing_visuals_once_and_never_restores_omitted_sources(self):
+        table=ANSWER.split('\n\n')[1]
+        diagram='```mermaid\nflowchart LR\n A[特征] --> B[序列]\n```'
+        summary='**两条路线**\n\n'+table
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,packet=self.pair(ws,answer=table+'\n\n'+diagram)
+            saved=self.save(ws,packet,[{**NOTE,'summary':summary}])[0]
+            note=paper_notes.topic(ws,saved['paper_id'],saved['topic_id'],truncate=False)
+            self.assertEqual(note['note'],summary+'\n\n'+diagram)
+            ref=note['blocks'][0]['ref'].split(':')[0]
+            self.assertEqual(paper_notes._study_text(note['blocks'][:1],{ref:(summary,2)}),table)
+            self.assertEqual(paper_notes._study_text(note['blocks'],{ref:(note['note'],2)}),note['note'])
+        self.assertFalse(list(paper_notes._visuals('```text\n'+table+'\n```')))
+        self.assertFalse(list(paper_notes._visuals(diagram[:-3])))
+
+    def test_explicit_review_can_replace_old_blocks_with_a_sourced_flowchart(self):
+        with self.app.workspace() as ws,ws.conn:
+            _,_,_,first=self.pair(ws)
+            saved=self.save(ws,first)[0]
+            request='把已学的识别流程整理成流程图。'
+            diagram='```mermaid\nflowchart LR\n A[特征] --> B[序列]\n```'
+            _,_,_,packet=self.pair(ws,answer=diagram,question=request)
+            old=packet['papers'][0]['notebook'][0]
+            change={**NOTE,'existing_topic':saved['topic_id'],'information_gain':'structured_review',
+                    'review_request_quote':request,'value_delta':'根据用户要求把原说明换成流程图。',
+                    'block_ids':[0],'value_quote':'A[特征] --> B[序列]','drop_blocks':[b['ref'] for b in old['blocks']]}
+            self.assertEqual(self.save(ws,packet,[{**change,'review_request_quote':''}]),[])
+            self.assertTrue(self.save(ws,packet,[change]))
+            self.assertEqual(paper_notes.topic(ws,saved['paper_id'],saved['topic_id'])['note'],diagram)
 
     def test_manual_note_survives_followups_and_source_removal(self):
         with self.app.workspace() as ws,ws.conn:

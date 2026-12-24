@@ -197,6 +197,11 @@
 .discussion-note-content h1,.discussion-note-content h2{font-size:17px;line-height:1.6;margin:20px 0 10px}
 .discussion-note-content> :first-child{margin-top:0}
 .discussion-note-content pre{overflow:auto;max-width:100%}
+[data-note-content] .diagram-preview { max-height:720px; }
+[data-note-content] .diagram-preview img { max-height:660px; }
+@media(max-width:600px){
+  [data-note-content] .diagram-preview img { max-width:none; }
+}
 .paper-note-source,.paper-note-refs{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
 .paper-note-source{justify-content:space-between;margin-top:18px;border-top:1px solid var(--line);padding-top:12px;font-size:12px;color:var(--secondary)}
 .paper-note-evidence:has(details[open]){flex-basis:100%}
@@ -346,6 +351,14 @@
 .paper-note-edit-body .table-wrap { overflow-x:auto; max-width:100%; }
 .paper-note-edit-body .table-wrap table { display:table; width:100%; }
 .paper-note-edit-body :is(th,td) { min-width:6rem; }
+.paper-note-source-editor textarea {
+  display:block; width:100%; box-sizing:border-box; resize:vertical;
+  padding:12px; font:13px/1.65 Consolas,monospace; color:var(--ink);
+  border:1px solid var(--line-strong); border-radius:8px; background:var(--surface);
+}
+.paper-note-source-editor .fineprint { margin:14px 0 8px; }
+.paper-note-source-editor [data-note-preview] { min-width:0; border-top:1px solid var(--line); padding-top:10px; }
+.paper-note-edit-block + .paper-note-edit-block { margin-top:10px; }
 .paper-note-edit-error { color:var(--danger); }
 
 

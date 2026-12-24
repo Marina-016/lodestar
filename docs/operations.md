@@ -18,7 +18,11 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | 离线试用 | `LODESTAR_LLM_MODE=mock`、`LODESTAR_SEARCH_MODE=mock` |
 | 隔离试用数据 | 增加 `--data-dir workspace/trial-web`，仅切换本地数据根 |
 
-Windows 的 `scripts/Start-Lodestar.cmd` 从项目根目录运行。缺少虚拟环境时新建，缺少依赖时使用 requirements.txt 安装。仅在两个本地环境文件都不存在时复制模板。
+Windows 上解压安装包后，双击 `scripts/Start-Lodestar.cmd`。它会按需建立虚拟环境和安装依赖，再为当前用户创建桌面及开始菜单的 Lodestar 快捷方式。之后可用快捷方式打开独立窗口。优先使用 Edge 或 Chrome 的应用模式，缺少可用浏览器时用系统默认浏览器。
+
+每个 Windows 用户和安装路径对应独立的 `%LOCALAPPDATA%\Lodestar\profiles\<安装标识>`。数据放在其 `web` 目录，模型设置放在同目录的 `.env` 或 `.env.local`，首次从安全模板创建。首次启动控制台会显示设置文件路径。应用窗口有独立浏览器资料目录，后台服务按实例标记复用，重启时端口可用则保留原端口，使浏览器能找回草稿。
+
+命令行启动仍可显式指定数据目录。旧的 `workspace/web` 工作区可用 `python -m lodestar ui --port 8124 --data-dir workspace/web` 打开。发给新用户的包应由已验证的重建基底生成，从仓库根运行 `python scripts/package_lodestar.py dist/Lodestar-Windows.zip`。新用户使用自己的模型配置。分享包排除聊天库、记忆、备份、浏览器资料、虚拟环境和本机环境文件。
 
 ## 启动保护
 
@@ -39,7 +43,7 @@ Web 服务启动时完成数据库初始化和迁移。后续请求各自打开�
 
 | 数据 | 默认位置或范围 |
 | --- | --- |
-| Web 数据根 | `workspace/web` |
+| Web 数据根 | Windows 快捷方式使用当前用户的安装目录下的 `web`，命令行默认 `workspace/web` |
 | 核心 SQLite 库 | `web.db` |
 | 工程修订 | `engineering/revisions.db` |
 | 产物、导入仓库及外部目录 | 按实际文件位置单独备份 |
@@ -76,12 +80,13 @@ python -m lodestar background stop --data-dir workspace/web
 | 输入或场景 | 可观察结果 |
 | --- | --- |
 | 用新数据目录启动并退出实例 | 初始化独立工作区。服务标记对应当前实例，关闭不会停止其他端口上的实例。 |
+| 从干净分享包首次点击 Windows 启动器 | 建立空聊天和记忆库，生成当前用户的桌面和开始菜单快捷方式。重复打开使用相同工作区，Edge 或 Chrome 以应用窗口呈现。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/cli.py`、`lodestar/web/server.py`、`lodestar/web/maintenance.py`、`lodestar/web/background.py`、`lodestar/config.py` |
-| 回归 | `tests/test_local_release.py`、`tests/test_background_service.py`、`tests/test_smoke.py` |
+| 实现 | `lodestar/cli.py`、`lodestar/web/server.py`、`lodestar/web/maintenance.py`、`lodestar/web/background.py`、`lodestar/web/desktop.py`、`lodestar/config.py`、`scripts/package_lodestar.py` |
+| 回归 | `tests/test_local_release.py`、`tests/test_background_service.py`、`tests/test_desktop.py`、`tests/test_smoke.py` |
 
 继续阅读：[开发约定](development.md)、[验证方法](validation.md)。

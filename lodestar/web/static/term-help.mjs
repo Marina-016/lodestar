@@ -1,4 +1,5 @@
 import {escape as esc,safeUrl} from './markdown.mjs';
+import {selectedQuote} from './quote.mjs';
 import {glossaryLookup,hoverTermAt,isGlossaryTerm} from './term-glossary.mjs';
 
 const wordSegmenter=typeof Intl.Segmenter==='function' ? new Intl.Segmenter('zh',{granularity:'word'}) : null;
@@ -67,7 +68,7 @@ export function initializeTermHelp({api,getContext,quote,record}){
     const range=selection.getRangeAt(0),node=range.startContainer.nodeType===Node.ELEMENT_NODE?range.startContainer:range.startContainer.parentElement,answer=node?.closest('.message-assistant .answer');
     if(!answer||!answer.contains(range.endContainer)||!answer.isConnected||document.querySelector('dialog[open]'))return null;
     const text=selection.toString().trim(),rect=range.getBoundingClientRect();
-    return text&&visible(rect)?packet(answer,node,text,rect,'selection'):null;
+    return text&&visible(rect)?{...packet(answer,node,text,rect,'selection'),range:range.cloneRange()}:null;
   }
   function hoverData(event){
     if(event.pointerType==='touch'||document.querySelector('dialog[open]'))return null;
@@ -159,7 +160,7 @@ export function initializeTermHelp({api,getContext,quote,record}){
   card.addEventListener('pointerdown',e=>{if(e.target.closest('button'))e.preventDefault();});
   function quoteTarget(value){
     if(!value?.text)return;
-    const text=value.text;
+    const text=value.range ? selectedQuote(value.range,value.text) : value.text;
     clear();
     window.getSelection()?.removeAllRanges();
     quote(text);

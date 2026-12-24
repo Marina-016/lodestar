@@ -77,7 +77,7 @@ class HandoffTests(unittest.TestCase):
     def test_broken_gateway_cannot_complete_with_two_promises_or_loop_forever(self):
         self.llm.dialogue_step.return_value = answer('好，这就去搜。')
         with self.assertRaises(LLMError) as caught:
-            gather(self.ws, self.llm, {'message': '搜索实时语音交互的论文', 'papers': []})
+            gather(self.ws, self.llm, {'message': '去搜刚才的论文', 'papers': []})
         self.assertEqual(caught.exception.code, 'action_incomplete')
         self.assertEqual(caught.exception.partial_answer, '')
         self.assertEqual(self.llm.dialogue_step.call_count, 2)
@@ -87,8 +87,8 @@ class HandoffTests(unittest.TestCase):
         with patch('lodestar.tools.registry.call_tool', return_value={'sources': []}) as tool:
             gather(self.ws, self.llm, {'message': '找一下生成中接收新消息的论文', 'papers': [],
                 'paper_recommendation': {'discover_new': True, 'excluded': []}})
-        self.assertEqual(tool.call_count, 1)
-        self.assertEqual(tool.call_args.args[1], 'search_papers')
+        self.assertEqual([call.args[1] for call in tool.call_args_list], ['search_papers', 'search_papers'])
+        self.assertEqual(tool.call_args_list[0].args[2]['query'], '生成中接收新消息')
 
     def test_new_lookup_retires_old_paper_focus_and_body_but_keeps_recent_user_topic(self):
         agent = ConversationAgent(self.ws, self.llm)
@@ -159,7 +159,7 @@ class HandoffTests(unittest.TestCase):
         self.llm.dialogue_step.side_effect = [answer('好，这就去搜。'),
             calls({'action':'manage_memory','content':'unauthorized'}), answer('仍然没有完成。')]
         with self.assertRaises(LLMError):
-            gather(self.ws,self.llm,{'message':'搜索全双工语音论文','papers':[]},extra_tools={
+            gather(self.ws,self.llm,{'message':'去搜刚才的论文','papers':[]},extra_tools={
                 'manage_memory':{'description':'fixture','input_schema':{'type':'object','properties':{'content':{'type':'string'}},'required':['content']},'handler':handler}})
         handler.assert_not_called()
 

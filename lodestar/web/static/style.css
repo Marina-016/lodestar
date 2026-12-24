@@ -369,6 +369,7 @@ main.is-empty .scroll-area { display: flex; align-items: safe center; }
 .answer pre { background: var(--surface); border: 1px solid #00000006; border-radius: 12px; padding: 14px; overflow: auto; line-height: 1.65; margin: 14px 0; scrollbar-width: thin; }
 .answer pre code { padding: 0; background: none; border: 0; white-space: pre; color: #424245; }
 .answer blockquote { margin: 9px 0; border-left: 2px solid #d2d2d7; padding: 2px 11px; color: var(--muted); }
+:is(.answer blockquote,.reference-preview,.user-reference,.paper-evidence-entry blockquote) :is(strong,b) { color:var(--ink); font-weight:700; }
 .answer ul, .answer ol { padding-left: 22px; margin: 7px 0; }
 .answer li { padding: 1px 0 1px 2px; }
 .answer li::marker { color: var(--tertiary); }

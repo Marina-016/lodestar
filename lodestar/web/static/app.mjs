@@ -1,12 +1,12 @@
 import { arxivURL, initializeArxiv, studyDraft } from './arxiv-picker.mjs';
 import { actionHTML } from './actions.mjs';
 import { agendaHref, initializeAgendaWidget } from './agenda.mjs';
-import { initializeOrderedLists } from './composer.mjs';
+import { bindMarkdownBold, initializeOrderedLists, toggleMarkdownBold } from './composer.mjs';
 import { initializeDrafts } from './drafts.mjs';
 import { takeEngineeringReference } from './engineering-handoff.mjs';
 import { escape as esc, markdown, safeUrl } from "./markdown.mjs";
 import { defaultModel } from "./models.mjs";
-import { quoteMarkdown } from "./quote.mjs";
+import { quoteMarkdown, referenceHTML } from "./quote.mjs";
 import { beginsNewChat, initializeChatBoundaryPreview } from "./timeline.mjs";
 import { visibleAnswer } from "./followups.mjs";
 import { streamDisplay, scrollFollower, patchStream } from "./stream.mjs";
@@ -247,8 +247,9 @@ function syncReferenceInput() {
   $("#reference-input").hidden = !referenceExpanded && !text;
   $("#reference-count").textContent = text ? `${text.length} / 24000 字` : "";
   $('#reference-text').hidden = !referenceExpanded;
+  $('#bold-reference').hidden = !referenceExpanded;
   $('#reference-preview').hidden = referenceExpanded;
-  $('#reference-preview').textContent = text ? text.replace(/^>\s?/gm,'').replace(/\s+/g,' ').slice(0,180) : '添加需要参考的文字';
+  $('#reference-preview').innerHTML = text ? referenceHTML(text,true) : '添加需要参考的文字';
   $('#toggle-reference').textContent = referenceExpanded ? '收起' : '展开';
   $('#toggle-reference').setAttribute('aria-expanded',String(referenceExpanded));
   $('#toggle-reference').title = referenceExpanded ? '收起编辑区，内容保留并随本次问题发送' : '展开并编辑参考文本';
@@ -819,6 +820,12 @@ $("#prompt").addEventListener("paste", (event) => {
 $("#reference-text").addEventListener("input", () => {
   syncReferenceInput();
 });
+function boldReference(){
+  if(!toggleMarkdownBold($('#reference-text')))toast('参考文本最多 24000 字，请删减后再加粗');
+}
+$('#bold-reference').onmousedown=event=>event.preventDefault();
+$('#bold-reference').onclick=boldReference;
+bindMarkdownBold($('#reference-text'),boldReference);
 $("#add-reference").onclick = showReferenceInput;
 $("#clear-reference").onclick = () => {clearReferenceInput();$('#prompt').focus();};
 $('#toggle-reference').onclick=()=>{

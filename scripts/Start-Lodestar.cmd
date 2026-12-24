@@ -12,15 +12,10 @@ if not errorlevel 1 goto ready
 echo Installing Lodestar dependencies in .venv ...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto failed
 :ready
-if not exist ".env" if not exist ".env.local" (
-  copy /-Y ".env.example" ".env" >nul
-  echo Configure your model in .env to enable live replies. See README.md.
-)
-echo Local workspace at http://127.0.0.1:8124/
-".venv\Scripts\python.exe" -m lodestar ui --port 8124
+".venv\Scripts\python.exe" -m lodestar.web.desktop %*
 if errorlevel 1 goto failed
 exit /b 0
 :failed
-echo Could not start Lodestar. Check Python, pip, port 8124 and README.md.
+echo Could not start Lodestar. Check Python, pip and README.md.
 pause
 exit /b 1

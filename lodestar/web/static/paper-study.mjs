@@ -1,4 +1,5 @@
 import {escape as esc,markdown,safeUrl} from './markdown.mjs';
+import {referenceHTML} from './quote.mjs';
 import {timestampLabel} from './timeline.mjs';
 export const readingStates={inbox:'待整理',later:'待学',reading:'在学',read:'已读',archived:'已归档'};
 export const masteryStates={unknown:'无手动自评',aware:'已了解',understand:'能理解',explain:'能讲清',apply:'能应用'};
@@ -55,7 +56,7 @@ export function paperEvidenceHTML(note){
  if(!entries.length)return '<span class="paper-evidence-pending">原文待核对</span>';
  return `<details class="paper-evidence"><summary>查看原文摘录 · ${entries.length} 条</summary>
   ${entries.map(entry=>`<div class="paper-evidence-entry">
-    <strong>${esc(entry.claim)}</strong><blockquote>${esc(entry.quote)}</blockquote>
+    <strong>${esc(entry.claim)}</strong><blockquote>${referenceHTML(entry.quote)}</blockquote>
     ${entry.location?`<span>${esc(entry.location)} · </span>`:''}<a class="text-link" href="${esc(safeUrl(entry.url))}" target="_blank" rel="noopener noreferrer">${entry.read_depth==='abstract'?'查看论文摘要':'打开论文原文'} ↗</a>
   </div>`).join('')}</details>`;
 }
@@ -74,19 +75,34 @@ export function methodReference(paper,note) {
   ].filter(Boolean).join('\n');
 }
 
+// Break up a long plain introduction without touching Markdown blocks after it.
+export function noteHTML(text){
+ const source=String(text??'');
+ const intro=source.split('\n\n',1)[0];
+ if(intro.length<150 || /[\n`$*#|>\[\\]|==|https?:\/\//i.test(intro))return markdown(source);
+ const paragraphs=[];
+ let current='';
+ for(const sentence of intro.split(/(?<=[。！？])|(?<=[.!?])(?=\s)/u)){
+  current+=sentence;
+  if(current.length>=64){paragraphs.push(current);current='';}
+ }
+ if(current)paragraphs.push(current);
+ return paragraphs.map(part=>'<p>'+esc(part)+'</p>').join('')+markdown(source.slice(intro.length));
+}
+
 export function discussionNotesHTML(packet={notes:[],total:0},{markLatest=false}={}){
  const states={discussed:'已讨论',questioned:'待厘清',self_reported:'用户自述'};
  return `<div class="paper-discussion-list">${packet.notes.map((n,i)=>`<details id="paper-note-${Number(n.id||n.assistant_message_id)}" class="paper-discussion" name="paper-notebook"><summary><div class="paper-discussion-heading"><strong>${esc(n.topic)}</strong><div class="paper-discussion-meta">${states[n.user_state]?`<span class="discussion-state ${n.user_state==='questioned'?'is-questioned':''}">${esc(states[n.user_state])}</span>`:''}<time>${esc(timestampLabel(n.discussed_at||n.created_at))}</time>${markLatest&&i===0?'<span class="discussion-latest">最近</span>':''}</div></div></summary><div class="paper-discussion-body">
  <div class="paper-topic-tools"><div class="paper-topics">${(n.topics||[]).map(t=>`<span>${esc(t)}</span>`).join('')}</div>
  ${Number(n.id)>0?`<button type="button" class="subtle" data-apply-topic="${Number(n.id)}">用于项目</button>`:''}
  ${n.edit_version?`<button type="button" class="subtle" data-edit-paper-note="${Number(n.id)}">编辑笔记</button>`:''}</div>
- <div class="answer discussion-note-content" data-note-content>${markdown(n.note)}</div><footer class="paper-note-source"><div class="paper-note-evidence">${paperEvidenceHTML(n)}</div><div class="paper-note-refs">${noteSources(n)}${n.user_quote?`<details><summary>我的理解与疑问</summary><p>${esc(n.user_quote)}</p></details>`:''}</div></footer></div></details>`).join('')}</div>${packet.next_before?`<button type="button" class="subtle" data-discussion-before="${Number(packet.next_before)}">更早的笔记</button>`:''}`;
+ <div class="answer discussion-note-content" data-note-content>${noteHTML(n.note)}</div><footer class="paper-note-source"><div class="paper-note-evidence">${paperEvidenceHTML(n)}</div><div class="paper-note-refs">${noteSources(n)}${n.user_quote?`<details><summary>我的理解与疑问</summary><p>${esc(n.user_quote)}</p></details>`:''}</div></footer></div></details>`).join('')}</div>${packet.next_before?`<button type="button" class="subtle" data-discussion-before="${Number(packet.next_before)}">更早的笔记</button>`:''}`;
 }
 export function clipHTML(clip){
  const id=Number(clip.id), ready=clip.status==='ready';
  const title=ready?clip.title:clip.status==='pending'?'LOLO 正在整理':'摘录待整理';
  return `<details id="paper-clip-${id}" class="paper-discussion"><summary><div class="paper-discussion-heading"><strong>${esc(title)}</strong><div class="paper-discussion-meta"><time>${esc(timestampLabel(clip.created_at))}</time></div></div></summary>
-  <div class="paper-discussion-body">${ready?`<div class="paper-topic-tools"><button type="button" class="subtle" data-edit-paper-note="clip:${id}">编辑笔记</button></div><div class="answer discussion-note-content" data-note-content>${markdown(clip.note)}</div>`:
+  <div class="paper-discussion-body">${ready?`<div class="paper-topic-tools"><button type="button" class="subtle" data-edit-paper-note="clip:${id}">编辑笔记</button></div><div class="answer discussion-note-content" data-note-content>${noteHTML(clip.note)}</div>`:
   clip.status==='pending'?'<p class="fineprint">摘录已保留，整理好后会显示在这里。</p>':`<button type="button" class="secondary" data-retry-clip="${id}">让 LOLO 整理</button>`}
   <footer class="paper-note-source"><details class="paper-clip-selection"><summary>查看选段</summary><p>${esc(clip.selection)}</p></details><a class="text-link" href="/history?item=${encodeURIComponent(clip.item_id)}&amp;message=${Number(clip.message_id)}">查看原对话 ↗</a></footer></div></details>`;
 }
@@ -95,7 +111,7 @@ export function studyPanel(value){
  return `${discussions.total||clips.length?`<div id="paper-discussions">
  ${clips.length?`<div class="paper-discussion-list paper-clips">${clips.map(clipHTML).join('')}</div>`:''}
  ${discussions.total?discussionNotesHTML(discussions,{markLatest:!clips.length}):''}</div>`:'<div class="paper-notes-empty"><strong>还没有讨论笔记</strong><p>有值得复习的新内容时，lolo 会整理到这里。</p></div>'}
- ${s?`<section class="paper-personal-note" id="paper-personal-note"><div class="paper-section-heading"><h3 tabindex="-1">我的笔记</h3><button type="button" class="subtle" data-edit-paper-note="personal">${s.note?'编辑笔记':'写笔记'}</button></div>${s.note?'':'<p class="fineprint">写下自己的理解、疑问和想法。</p>'}<div class="answer" data-note-content>${markdown(s.note)}</div></section>`:''}`;
+ ${s?`<section class="paper-personal-note" id="paper-personal-note"><div class="paper-section-heading"><h3 tabindex="-1">我的笔记</h3><button type="button" class="subtle" data-edit-paper-note="personal">${s.note?'编辑笔记':'写笔记'}</button></div>${s.note?'':'<p class="fineprint">写下自己的理解、疑问和想法。</p>'}<div class="answer" data-note-content>${noteHTML(s.note)}</div></section>`:''}`;
 }
 export function studyEditor(value){
  const s=value.paper.study;if(!s)return '';

@@ -45,7 +45,6 @@ class DialogueTests(unittest.TestCase):
                   'abstract':'Retrieval augmented generation.'}
         for reply, hits, message in [
             (answer('好，我这就去搜一下。'), {'sources':[source]}, source['url']),
-            (answer('找到一篇候选。'), {'sources':[source]}, '**本轮检索来源**'),
             (LLMError('Gateway rejected tools', code='request_rejected'), {'sources':[source]}, source['url']),
             (answer('我去搜。'), {'sources':[], 'error':'arXiv unavailable'}, '没有正常返回'),
         ]:
@@ -58,19 +57,59 @@ class DialogueTests(unittest.TestCase):
                 self.assertTrue(result['dialogue_events'][0]['host_initiated'])
                 self.assertEqual(result['dialogue_events'][0]['params']['query'], 'retrieval augmented generation')
                 tool.assert_called_once()
-                self.llm.dialogue_step.assert_called_once()
+                self.llm.dialogue_step.assert_not_called()
 
     def test_literal_paper_search_respects_scope_and_no_retrieval_policy(self):
-        from lodestar.agent.handoff import explicit_paper_query
-        for message in ('不要找 RAG 论文', '刚才那篇找一下', '找一下最近的 RAG 论文',
+        from lodestar.agent.handoff import explicit_paper_query, paper_search_request
+        for message in ('不要找 RAG 论文', '刚才那篇找一下',
                         '把「帮我找检索增强生成论文」翻译成英文', '怎么找 RAG 论文'):
             self.assertIsNone(explicit_paper_query(message), message)
         self.assertEqual(explicit_paper_query('请帮我找一些检索增强生成的论文'), '检索增强生成')
+        self.assertEqual(paper_search_request('lolo你能帮我搜下近30天的 RAG 论文吗？'),
+                         {'query':'RAG','days':30,'sort_by':'submittedDate'})
+        self.assertEqual(paper_search_request('再搜几篇', [
+            {'role':'user','content':'搜索 RAG 论文'}]), {'query':'RAG'})
         self.llm.dialogue_step.return_value = answer('按离线范围回答。')
         with patch('lodestar.tools.registry.call_tool') as tool:
             self.run_dialogue(context={'message':'搜 RAG 论文','papers':[]},
                               execution_policy={'external_retrieval':'blocked'})
         tool.assert_not_called()
+
+    def test_model_paper_query_aliases_use_the_same_bounded_search(self):
+        self.llm.dialogue_step.side_effect = [
+            calls({'action':'search_papers','keywords':'agent memory','max_results':8}),answer()]
+        with patch('lodestar.tools.registry.call_tool',return_value={'sources':[]}) as tool:
+            result = self.run_dialogue()
+        self.assertEqual(tool.call_args.args[2]['query'],'agent memory')
+        self.assertEqual(tool.call_args.args[2]['max_results'],4)
+        self.assertTrue(result['dialogue_events'][0]['executed'])
+
+    def test_paper_search_followup_keeps_window_and_filters_previous_versions(self):
+        agent = ConversationAgent(self.ws,self.llm)
+        cid = agent.start()
+        old = {'url':'https://arxiv.org/abs/2401.00001v1','title':'First paper','source_type':'paper'}
+        new = {'url':'https://arxiv.org/abs/2401.00002','title':'New paper','source_type':'paper'}
+        with patch('lodestar.tools.registry.call_tool',side_effect=[
+                {'sources':[old]}, {'sources':[{**old,'url':old['url'][:-1]+'2'},new]}]) as tool:
+            first = agent.turn(cid,'帮我搜近30天 RAG 的论文',track_exposure=False)
+            second = agent.turn(cid,'再搜几篇',track_exposure=False)
+        self.assertIn(old['url'],first['answer'])
+        self.assertIn(new['url'],second['answer'])
+        self.assertNotIn('2401.00001',second['answer'])
+        self.assertEqual([c.args[2]['days'] for c in tool.call_args_list],[30,30])
+        self.assertEqual([c.args[2]['query'] for c in tool.call_args_list],['RAG','RAG'])
+        self.llm.dialogue_step.assert_not_called()
+
+    def test_chinese_search_rewrite_runs_only_once_and_preserves_range(self):
+        self.llm.mode='live'
+        self.llm.complete.return_value='agent memory'
+        with patch('lodestar.tools.registry.call_tool',side_effect=[
+                {'sources':[]},{'sources':[],'error':'busy','failure_kind':'rate_limited','retry_after':9}]) as tool:
+            result = self.run_dialogue(context={'message':'找近一周智能体记忆的论文','papers':[]},max_calls=2)
+        self.llm.complete.assert_called_once()
+        self.assertEqual(tool.call_args.args[2]['days'],7)
+        self.assertEqual(tool.call_args.args[2]['query'],'agent memory')
+        self.assertIn('限流',result['answer'])
 
     def test_blocked_retrieval_is_hidden_and_rejected_even_if_gateway_requests_it(self):
         from lodestar.agent.dialogue import EXTERNAL_RETRIEVAL_TOOLS

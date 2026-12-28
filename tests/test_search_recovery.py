@@ -1,9 +1,10 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 
 from lodestar.config import Config
 from lodestar.tools.arxiv_search import tool_search_papers
+from lodestar.tools.arxiv_client import ArxivUnavailable
 
 
 class SearchRecoveryTests(unittest.TestCase):
@@ -38,7 +39,8 @@ class SearchRecoveryTests(unittest.TestCase):
 
     def test_empty_result_reports_actual_query_and_recovery(self):
         ws = SimpleNamespace(config=Config(search_mode='live'))
-        with patch('lodestar.tools.arxiv_search._search_arxiv', return_value=[]):
+        with patch('lodestar.tools.arxiv_search._search_arxiv', return_value=[]), patch(
+                'lodestar.tools.arxiv_search._search_huggingface', return_value=[]):
             result = tool_search_papers(ws, 'AI for AI automated machine learning')
         self.assertEqual(result['sources'], [])
         self.assertIsNone(result['days'])
@@ -53,3 +55,30 @@ class SearchRecoveryTests(unittest.TestCase):
         self.assertEqual(result['failure_kind'], 'provider_unavailable')
         self.assertIn('error', result)
         self.assertNotIn('effective_query', result)
+
+    def test_keyword_search_recovers_from_arxiv_cooldown_using_real_record_ids(self):
+        ws = SimpleNamespace(config=Config(search_mode='live'))
+        response = Mock()
+        response.json.return_value = [
+            {'paper':{'id':'2304.00001','title':'Agent memory','summary':'Indexed abstract'}},
+            {'paper':{'id':'https://invalid.example/paper','title':'Unverified identifier'}},
+        ]
+        with patch('lodestar.tools.arxiv_search._search_arxiv',
+                   side_effect=ArxivUnavailable('busy',60,'rate_limited')) as primary, patch(
+                   'lodestar.tools.arxiv_search.requests.get',return_value=response) as alternate:
+            result = tool_search_papers(ws,'agent memory')
+        primary.assert_called_once()
+        alternate.assert_called_once()
+        self.assertEqual(result['fallback'],{'provider':'huggingface','status':'ok','primary':'rate_limited'})
+        self.assertEqual([p['url'] for p in result['sources']],['https://arxiv.org/abs/2304.00001'])
+        self.assertNotIn('date',result['sources'][0])
+
+    def test_strict_recent_window_does_not_search_an_undated_index(self):
+        ws = SimpleNamespace(config=Config(search_mode='live'))
+        with patch('lodestar.tools.arxiv_search._search_arxiv',
+                   side_effect=ArxivUnavailable('busy',60,'rate_limited')), patch(
+                   'lodestar.tools.arxiv_search._search_huggingface') as alternate:
+            result = tool_search_papers(ws,'agent memory',days=15,sort_by='submittedDate')
+        self.assertEqual(result['failure_kind'],'rate_limited')
+        self.assertEqual(result['time_window']['days'],15)
+        alternate.assert_not_called()

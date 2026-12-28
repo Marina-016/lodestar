@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timezone, timedelta
 import xml.etree.ElementTree as ET
 
+import requests
+
 from lodestar.tools import arxiv_client
 
 from lodestar.config import Config
@@ -13,6 +15,7 @@ from lodestar.tools.registry import register
 ARXIV_API = "https://export.arxiv.org/api/query"
 ATOM = "{http://www.w3.org/2005/Atom}"
 RECENT_DAYS = 90
+HF_PAPER_SEARCH = 'https://huggingface.co/api/papers/search'
 
 
 def time_window(days, now=None):
@@ -88,6 +91,64 @@ def _search_arxiv(query: str, max_results: int = 6, timeout: int = 30, field: st
     return sources
 
 
+def _search_huggingface(query, limit, timeout):
+    """Search the independent index and accept only canonical arXiv identifiers."""
+    response = requests.get(HF_PAPER_SEARCH, params={'q':query,'limit':min(limit,10)},
+                            timeout=(min(5,timeout),min(8,timeout)))
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows,list):
+        raise ValueError('Unexpected Hugging Face paper search response')
+    sources = {}
+    for entry in rows[:10]:
+        paper = entry.get('paper') if isinstance(entry,dict) else None
+        if not isinstance(paper,dict):
+            continue
+        identifier = paper.get('id')
+        title = paper.get('title') or entry.get('title')
+        if (not isinstance(identifier,str) or not re.fullmatch(r'\d{4}\.\d{4,5}(?:v[1-9]\d*)?',identifier)
+                or not isinstance(title,str) or not title.strip()):
+            continue
+        base = identifier.split('v')[0]
+        authors = paper.get('authors')
+        abstract = paper.get('summary') or entry.get('summary') or ''
+        abstract = _clean_arxiv_text(abstract,6000) if isinstance(abstract,str) else ''
+        sources.setdefault(base,{
+            'source_type':'paper', 'provider':'huggingface', 'coverage':'search_index_metadata',
+            'title':_clean_arxiv_text(title,300), 'url':'https://arxiv.org/abs/'+identifier,
+            'paper_id':base, 'dedup_key':'arxiv:'+base,
+            'authors':[a['name'][:120] for a in authors[:5] if isinstance(a,dict)
+                       and isinstance(a.get('name'),str)] if isinstance(authors,list) else [],
+            'snippet':abstract[:600], 'abstract':abstract, 'publication_status':'not_checked',
+        })
+    return list(sources.values())[:limit]
+
+
+def search_with_fallback(query, *, fallback_query=None, max_results=6, timeout=15,
+                         field='abs', sort_by='relevance', since=None, until=None, fallback_on_empty=True):
+    """Use one alternate search for unconstrained keywords, never relax a date or field filter."""
+    try:
+        sources = _search_arxiv(query,max_results=max_results,timeout=min(timeout,15),
+                                field=field,sort_by=sort_by,since=since,until=until)
+        primary_error = None
+    except (requests.RequestException,ET.ParseError,OSError) as exc:
+        sources,primary_error = [],exc
+    if (sources or not fallback_query or since is not None or until is not None
+            or sort_by!='relevance' or (primary_error is None and not fallback_on_empty)):
+        if primary_error is not None:
+            raise primary_error
+        return sources, None
+    try:
+        alternate = _search_huggingface(fallback_query,max_results,timeout)
+    except (requests.RequestException,ValueError) as exc:
+        if primary_error is not None:
+            raise primary_error from exc
+        return [], {'provider':'huggingface','status':'unavailable','primary':'no_matches'}
+    return alternate, {'provider':'huggingface','status':'ok',
+                       'primary':getattr(primary_error,'failure_kind','provider_unavailable')
+                                 if primary_error else 'no_matches'}
+
+
 def tool_search_papers(ws, query: str | None = None, max_results: int | None = None,
                        sort_by: str = "relevance", days: int | None = None, *, queries: list[str] | None = None):
     """Search independent concepts and merge evidence without changing query meaning."""
@@ -123,7 +184,7 @@ def tool_search_papers(ws, query: str | None = None, max_results: int | None = N
     return {'sources': merged, 'days': days, 'partial': bool(failures),
             'time_window': {**time_window(days), 'default_applied': default_window},
             'query_results': [{'query': q, 'count': len(r['sources']),
-                **{k: r[k] for k in ('effective_query', 'error', 'failure_kind', 'recovery') if k in r}}
+                **{k: r[k] for k in ('effective_query', 'error', 'failure_kind', 'recovery','fallback') if k in r}}
                 for q, r in zip(queries, results)],
             **({'error': 'All independent searches failed'} if len(failures) == len(results) else {})}
 
@@ -144,16 +205,18 @@ def _search_one(ws, query: str, max_results: int | None, sort_by: str, days: int
                 "note": f"mock 离线检索（query={query!r}）"}
     try:
         now = datetime.now(timezone.utc)
-        sources = _search_arxiv(query, max_results=max_results, timeout=cfg.tool_timeout_s,
-                                field=cfg.arxiv_search_field, sort_by=sort_by,
+        plain = bool(re.fullmatch(r'[\w .+/-]{2,180}',query.strip()))
+        sources,fallback = search_with_fallback(query, fallback_query=query.strip() if plain and cfg.arxiv_search_field in ('abs','all') else None,
+                                max_results=max_results, timeout=cfg.tool_timeout_s, field=cfg.arxiv_search_field, sort_by=sort_by,
                                 since=now-timedelta(days=days) if days else None, until=now if days else None)
         return {"sources": sources, "days": days,
                 'effective_query': build_query(query, cfg.arxiv_search_field),
+                **({'fallback':fallback} if fallback else {}),
                 **({'recovery': 'This query returned no matches, not evidence that the field has no research. '
                     'Plain terms are ANDed: drop unnecessary words, search one underlying concept, '
                     'or use fielded OR alternatives. Broaden a self-imposed date window or use another '
                     'source within the remaining budget; keep explicit user date limits.'} if not sources else {}),
-                "note": f"arXiv({cfg.arxiv_search_field}) 返回 {len(sources)} 条（query={query!r}）"}
+                "note": f"{'Hugging Face' if fallback and fallback['status']=='ok' else 'arXiv'} 返回 {len(sources)} 条（query={query!r}）"}
     except Exception as e:  # noqa: BLE001
         return {"sources": [], "error": f"arXiv 检索失败: {e}", "note": f"query={query!r}",
                 "failure_kind": getattr(e, "failure_kind", "invalid_query" if isinstance(e, ValueError) else "provider_unavailable"),

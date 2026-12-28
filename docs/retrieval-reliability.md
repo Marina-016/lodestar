@@ -30,6 +30,7 @@ flowchart TD
 | 情形 | 处理规则 |
 | --- | --- |
 | 网络超时、验证码或限流 | 保存本次入口的失败状态，既有证据继续有效 |
+| 普通论文关键词查询未命中或 arXiv 连接失败 | 对话工具和已勾选备用检索的选论文面板对每个查询最多请求一次 Hugging Face 论文索引。只接收有规范 arXiv 编号的候选链接，标明备用来源。限定提交日期、字段或排序时沿用 arXiv 结果和失败状态 |
 | PDF 或正文无法提取 | 可用摘要按已读摘要展示 |
 | 工具暂停 | 回执区分存在、失败和本轮暂停。DuckDuckGo 故障暂停本轮同一入口，下一轮重新判断 |
 | 最终整理 | 使用已有证据，提示限制。工具注册状态按新一轮的实际配置判断 |
@@ -70,12 +71,13 @@ flowchart TD
 | 输入或场景 | 可观察结果 |
 | --- | --- |
 | 搜索失败或只有摘要 | 回执说明来源和失败阶段；只能按实际取得的标题、摘要或正文证据下结论。 |
+| arXiv 限流时搜索论文关键词、再查询指定提交时间窗 | 普通关键词可返回备用索引中的 arXiv 候选。时间窗查询保留原日期约束并明确显示限流，不能拿未核实提交日期的候选充数。 |
 
 ## 对应实现与验证
 
 | 项目 | 入口 |
 | --- | --- |
-| 实现 | `lodestar/tools/web_search.py`、`lodestar/tools/web_read.py`、`lodestar/tools/paper_read.py`、`lodestar/providers/aliyun_search.py`、`lodestar/agent/dialogue.py`、`lodestar/agent/evidence.py`、`lodestar/web/history.py`、`lodestar/web/conversation_search.py`、`lodestar/tools/arxiv_client.py`、`lodestar/web/retrieval_status.py`、`lodestar/web/server.py`、`lodestar/web/http_routes.py`、`lodestar/web/static/retrieval-status.mjs` |
+| 实现 | `lodestar/tools/web_search.py`、`lodestar/tools/web_read.py`、`lodestar/tools/paper_read.py`、`lodestar/providers/aliyun_search.py`、`lodestar/agent/dialogue.py`、`lodestar/agent/evidence.py`、`lodestar/web/history.py`、`lodestar/web/conversation_search.py`、`lodestar/tools/arxiv_client.py`、`lodestar/tools/arxiv_search.py`、`lodestar/web/arxiv_picker.py`、`lodestar/web/retrieval_status.py`、`lodestar/web/server.py`、`lodestar/web/http_routes.py`、`lodestar/web/static/retrieval-status.mjs` |
 | 回归 | `tests/test_retrieval.py`、`tests/test_sources.py`、`tests/test_web_search.py`、`tests/test_search_recovery.py`、`tests/test_tool_failure_paths.py`、`tests/test_arxiv_client.py`、`tests/test_retrieval_status.py`、`tests/retrieval_status_ui.test.mjs` |
 
 继续阅读：[论文与研究](papers-design.md)、[阿里搜索适配](aliyun-web-search.md)。

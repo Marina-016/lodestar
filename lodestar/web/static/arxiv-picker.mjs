@@ -34,6 +34,7 @@ export function initializeArxiv({api, choose, current}) {
   dialog.innerHTML = '<header><h2 id="arxiv-title">在 arXiv 找论文</h2><button type="button" aria-label="关闭论文检索" class="icon-button">×</button></header>' +
     '<form><input type="search" aria-label="检索 arXiv" placeholder="标题、关键词、au:作者、链接或编号" maxlength="240" required autocomplete="off" autofocus>' +
     '<button class="primary" type="submit">查找</button></form>' +
+    '<label><input type="checkbox" data-fallback> arXiv 无结果或不可用时，将关键词发往 Hugging Face 查找</label>' +
     '<div class="arxiv-feedback" role="status"></div><div class="arxiv-results"></div>';
   document.body.append(dialog);
   const form = dialog.querySelector('form'), input = form.querySelector('input');
@@ -60,10 +61,13 @@ export function initializeArxiv({api, choose, current}) {
     button.disabled = true;
     button.textContent = '查询中';
     try {
-      const data = await api('/api/arxiv-papers', {query:arxivURL(input.value) || input.value.trim()});
+      const data = await api('/api/arxiv-papers', {query:arxivURL(input.value) || input.value.trim(),
+        allow_fallback:dialog.querySelector('[data-fallback]').checked});
       if(version !== revision || !dialog.open) return;
       papers = data.papers;
-      const label = data.mock ? '离线演示 · 示例数据 · ' : '';
+      const fallbackLabel = data.fallback?.status === 'ok' ?
+        (data.fallback.primary === 'no_matches' ? 'Hugging Face 索引 · ' : 'arXiv 暂未返回 · Hugging Face 索引 · ') : '';
+      const label = data.mock ? '离线演示 · 示例数据 · ' : fallbackLabel;
       status.textContent = label + (papers.length ? '显示 ' + papers.length + ' 篇  ·  选中后在对话中确认发送' : '没有匹配的论文，试试英文关键词或检查编号。');
       results.innerHTML = papers.map(resultHTML).join('');
       results.scrollTop = 0;

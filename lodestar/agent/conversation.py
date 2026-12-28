@@ -171,7 +171,9 @@ class ConversationAgent:
         focus = (selected[0] if len(selected) == 1 else None) if selected else (
             paper_focus(self.ws.conn, conversation_id, user_message['id'], history_after, message) if intent == 'followup' else None)
         focus_used = False
-        lookup_title = named_paper_lookup(message) if automatic else ''
+        from lodestar.agent.handoff import paper_search_request
+        direct_search = paper_search_request(message)
+        lookup_title = named_paper_lookup(message) if automatic and not (direct_search or {}).get('days') else ''
         named_focus = bool(focus and mentioned_papers(message, [focus]))
         previous = self.ws.conn.execute(
             "SELECT CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.paper_focus') END "
@@ -277,6 +279,9 @@ class ConversationAgent:
                 discover_new = discovery_request(message, reference_text, [*sources, *candidates])
                 introduced = introduced_papers(self.ws.conn, conversation_id, user_message['id'], history_after) if discover_new else []
                 discover_new = discover_new and discovery_request(message, reference_text, introduced)
+                if not reference_text and not discover_new and not direct_search and paper_search_request(message, history):
+                    discover_new = True
+                    introduced = introduced_papers(self.ws.conn, conversation_id, user_message['id'], history_after)
                 named = mentioned_papers(message, [*sources, *candidates, *([focus] if focus else [])])
                 if (not activity and not selected and not lookup_title and not discover_new
                         and not reference_text and history):

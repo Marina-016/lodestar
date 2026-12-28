@@ -12,7 +12,7 @@ from lodestar.llm import LLMError
 from lodestar.time_context import TIME_POLICY, clock_context, time_system
 from lodestar.agent.paper_recommendations import normalize_arxiv_url, user_papers
 from lodestar.agent.handoff import (calendar_write_promised, retrieval_requested, pending_lookup, promise_only,
-    generic_paper_browse, clarification, lookup_text, explicit_paper_query)
+    generic_paper_browse, clarification, lookup_text, paper_search_request)
 from lodestar.agent.evidence import assess, answer_context, merge_sources, publication_lookup_fresh, verify_publication
 from lodestar.agent.metric_comparison import TOOL as METRIC_COMPARISON, has_comparison_evidence, reconcile_measurement_prose
 from lodestar.agent.rate_comparison import (RATE_TOOL, EXTRACT_RATES, TOOL as RATE_COMPARISON,
@@ -306,7 +306,7 @@ PARAMETERS = {
 }
 DESCRIPTIONS = {
     'get_paper_impact': 'On-demand citation indicators for an HTTPS arXiv or DOI paper URL. Optional title helps discovery, but only exact identifiers confirm a match. Semantic Scholar provides citation/influential-citation counts; OpenAlex provides citation count, FWCI (baseline 1), and normalized percentile (0-1 scale). Cite each provider using a Markdown link to its record_url and its fetched_at date. Keep counts separate. Missing is unknown, not zero. Not a quality rating, not body-reading evidence, never a personal memory.',
-    'search_papers': 'Search arXiv abstracts. Prefer queries: 1-3 short independent concepts, searched separately and merged. Words within each query are ANDed. Each query costs one operation. With submittedDate sorting, omitted days defaults to the last 90 days of first submission. Set days=0 for unrestricted historical search, or choose 1-365 days. Results disclose the applied window. Publication metadata is available when reading or verifying a paper; it is not a quality ranking.',
+    'search_papers': 'Search academic papers. Use {"query":"short English keywords"}. Words in one arXiv query are ANDed. Set days=1-365 for an explicit first-submission window, with sort_by="submittedDate" for latest. Omit result counts, URLs and any other properties. Results disclose the source and date scope.',
     'discover_papers': 'Discover recent arXiv papers (empty query browses cs.AI), or HF trending papers. HF popularity is not publication recency.',
     'read_paper': 'Fetch evidence from a previously returned paper URL. Set full_text=true to read method or experiment passages missing from search abstracts. The default returns only the abstract. Results disclose actual reading coverage, bounded excerpts and available publication metadata; a failed body fetch does not prove absence from the paper. Optional query selects relevant passages in the paper language. Unresolved publication metadata remains unknown.',
     'search_web': 'Search the web. Returned snippets are not full articles.',
@@ -327,6 +327,24 @@ def tool_definitions(project_id, dynamic_search=False):
         for name, properties in PARAMETERS.items()
         if (name != 'project_context' or project_id is not None)
         and (name != 'search_updates' or dynamic_search)]
+
+
+def _paper_search_arguments(arguments):
+    """Normalize known model aliases, then let the regular schema check the result."""
+    if not isinstance(arguments,dict):
+        return arguments
+    result=dict(arguments)
+    if isinstance(result.get('query'),list) and 'queries' not in result:
+        result['queries'] = result.pop('query')
+    if 'query' not in result and 'queries' not in result:
+        aliases = [key for key in ('q','keywords') if key in result]
+        if len(aliases)==1:
+            value = result.pop(aliases[0])
+            result['queries' if isinstance(value,list) else 'query'] = value
+    for name in ('limit','max_results'):
+        if type(result.get(name)) is int and 1 <= result[name] <= 100:
+            result.pop(name)  # The host already caps the number of candidates.
+    return result
 
 
 def _validate(name, arguments, project_id, extra_tools=None, dynamic_search=False):
@@ -584,7 +602,9 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
     # Free-form requests (including negations) stay in the ordinary model loop.
     study = re.fullmatch(r'精读 (https://arxiv\.org/abs/\d{4}\.\d{4,5}(?:v[1-9]\d*)?)', context['message'].strip())
     lookup_title = None if study else context.get('named_paper_lookup')
-    paper_query = None if study or lookup_title or blocked else explicit_paper_query(context['message'])
+    paper_request = (None if study or lookup_title or blocked else
+                     paper_search_request(context['message'], context.get('history', [])))
+    paper_query = paper_request['query'] if paper_request else None
     recommend_new = not study and not lookup_title and context.get('paper_recommendation', {}).get('discover_new', False)
     dynamic_sources = () if blocked or study or recommend_new or lookup_title or paper_query else _dynamic_sources(context.get('message', ''))
     system = SYSTEM + ('\nHost execution policy: external retrieval is blocked for this run. '
@@ -676,7 +696,7 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         if on_progress:
             on_progress('search_papers')
         params, result = _execute(ws, context, project_id, allowed_urls,
-            {'action':'search_papers','query':paper_query}, check_cancel=check_cancel)
+            {'action':'search_papers',**paper_request}, check_cancel=check_cancel)
         events.append({'action':'search_papers','params':params,'result':result,'cost':1,
                        'executed':True,'host_initiated':True})
     # Freshness wording is explicit permission for a bounded lookup now, not a
@@ -761,11 +781,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         if validate and validate(text):
             raise LLMError('Saved file claim has no owned ready artifact', code='artifact_unverified', role='conversation')
         answer, suggested_prompts = _answer_and_suggested_prompts(text)
-        if paper_query:
-            _, found = paper_search_results()
-            if found and not any(url in answer for url in found):
-                links = '\n'.join(f"- [{p.get('title') or url}]({url})" for url,p in list(found.items())[:5])
-                answer += '\n\n**本轮检索来源**\n\n'+links
         if not suggested_prompts:suggested_prompts=context.get('suggested_prompts',[])
         reconcile = (extra_tools or {}).get('manage_schedule', {}).get('reconcile_answer')
         if reconcile and any(e['action']=='manage_schedule' and e.get('executed',True) and not e['result'].get('error') and e['params'].get('action') in ('create','update') for e in events):
@@ -850,22 +865,70 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
 
     def saved_paper_search():
         """Keep actual results visible when the model fails to finish the reply."""
-        if not paper_query:
-            return None
         searches, sources = paper_search_results()
         if not searches:
             return None
         if sources:
             text = '已找到以下候选论文。可以打开摘要核对是否符合你的主题。\n\n'
-            text += '\n'.join(f"- [{p.get('title') or url}]({url})" for url,p in list(sources.items())[:5])
-        elif all(e['result'].get('error') for e in searches):
-            text = '已请求论文检索，但来源暂时没有正常返回。稍后可以再试。'
+            if any(p.get('provider') == 'huggingface' for p in sources.values()):
+                text = '以下候选包含 Hugging Face 索引结果，链接指向 arXiv。\n\n'
+            text += '\n'.join(f"- [{p.get('title') or url}]({url})"
+                              + (f" · {p['date']}" if p.get('date') else '')
+                              for url,p in list(sources.items())[:5])
+        elif searches[-1]['result'].get('error'):
+            kinds = {e['result'].get('failure_kind') for e in searches}
+            text = 'arXiv 暂时限流，这次没有取回论文。' if 'rate_limited' in kinds else '已请求论文检索，但来源暂时没有正常返回。'
+            retry = [e['result'].get('retry_after') for e in searches]
+            retry = [value for value in retry if type(value) in (int,float) and 0 < value <= 86400]
+            if retry:
+                text += f'可在约 {int(max(retry))+1} 秒后重试。'
         else:
-            text = '已执行论文检索，当前查询没有返回可用候选。'
-        emit(('\n\n' if delivered else '') + text)
+            if any(e['result'].get('fallback',{}).get('primary') in {'rate_limited','provider_unavailable'}
+                   for e in searches):
+                text = 'arXiv 暂时未能返回，Hugging Face 索引也没有匹配结果。'
+            else:
+                text = '已执行论文检索，当前查询没有返回可用候选。可以缩短或换一组英文关键词。'
+        if paper_request.get('days'):
+            text = f"检索范围为最近 {paper_request['days']} 天首次提交的 arXiv 论文。\n\n"+text
+        emit(text)
         return answered(text, 'paper_search_receipt')
 
     try:
+        if lookup_title and not blocked:
+            from lodestar.agent.paper_recommendations import match_named_paper
+            exact = match_named_paper(lookup_title,context['candidates'])
+            if exact:
+                text = f"找到对应的论文。\n\n[{exact['title']}]({exact['url']})"
+                emit(text)
+                return answered(text,'named_paper_receipt')
+        if paper_request:
+            searches,hits = paper_search_results()
+            if (not hits and spent < max_calls and not context.get('retry_evidence')
+                    and any(not event['result'].get('error') for event in searches)
+                    and re.search(r'[\u3400-\u9fff]',paper_query)
+                    and getattr(llm,'mode',None)=='live'):
+                checkpoint()
+                if on_progress:
+                    on_progress('model_request')
+                try:
+                    english = llm.complete('paper_query', 'Translate the supplied search topic into one short English '
+                        'academic keyword query. Preserve technical terms and scope. Output only keywords, no prose.',
+                        paper_query, max_tokens=64).strip().strip('"')
+                except LLMError as error:
+                    if error.code=='cancelled':
+                        raise
+                    english = ''
+                checkpoint()
+                if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 .+/-]{1,99}',english):
+                    if on_progress:
+                        on_progress('search_papers')
+                    params,result = _execute(ws, context, project_id, allowed_urls,
+                        {'action':'search_papers',**paper_request,'query':english}, check_cancel=check_cancel)
+                    events.append({'action':'search_papers','params':params,'result':result,'cost':1,
+                                   'executed':True,'host_initiated':True})
+                    spent+=1
+            if (receipt := saved_paper_search()) is not None:
+                return receipt
         while spent < max_calls:
             checkpoint()
             remaining = max_calls - spent
@@ -931,8 +994,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                     + (EXTRACT_RATES if rate_question else '')})
                 continue
             if protocol_error:
-                if (receipt := saved_paper_search()) is not None:
-                    return receipt
                 if protocol_repair:
                     if context['candidates'] or context['papers']:
                         break  # Synthesize collected evidence without replaying tools.
@@ -1002,8 +1063,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                     calls=[b for b in repaired['content'] if b['type']=='tool_use']
                     if not calls:
                         raise LLMError('Required calendar tool call was not returned',code='action_incomplete',role='conversation')
-                elif paper_query and (promise_only(answer) or pending_lookup(answer) is not None) and (receipt := saved_paper_search()) is not None:
-                    return receipt
                 elif attempted and (finished := finish_lookup(answer)) is not None:
                     return finished
                 elif missing_action or empty_promise:
@@ -1040,6 +1099,8 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             for call in calls:
                 checkpoint()
                 name, arguments = call['name'], call['input']
+                if name == 'search_papers':
+                    arguments = _paper_search_arguments(arguments)
                 error = ('Only file inspection tools are available for this read' if read_first and not measure_first and name not in {d['name'] for d in turn_tools}
                          else 'Provider unavailable for this tool in the current turn; no new request was made. Use available evidence or another independent source.' if name in unavailable_tools
                          else 'Calendar repair may only create the requested calendar entry' if calendar_repair and (name!='manage_schedule' or not isinstance(arguments,dict) or arguments.get('action')!='create')
@@ -1174,8 +1235,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
         observe_model(); checkpoint()
         blocks = final['content']
         if any(b['type']=='protocol_error' for b in blocks):
-            if (receipt := saved_paper_search()) is not None:
-                return receipt
             if not protocol_repair:
                 protocol_repair=True
                 checkpoint()
@@ -1193,8 +1252,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
                 context['protocol_recovery']={'status':'evidence_only','tools_replayed':False}
         text = ''.join(b['text'] for b in blocks if b['type'] == 'text').strip()
         if text and not any(b['type'] == 'tool_use' for b in blocks):
-            if paper_query and (promise_only(text) or pending_lookup(text) is not None) and (receipt := saved_paper_search()) is not None:
-                return receipt
             finished = finish_lookup(text)
             if finished is not None:
                 return finished
@@ -1215,10 +1272,6 @@ def gather(ws, llm, context, project_id=None, max_calls=None, on_progress=None, 
             checkpoint()
         except LLMError as stopped:
             error = stopped
-        if error.code in {'tool_protocol','action_incomplete','request_rejected','transport_error','empty_response'}:
-            receipt = saved_paper_search()
-            if receipt is not None:
-                return receipt
         error.dialogue_context = context
         context['model_calls'] = model_calls
         error.partial_answer = '' if error.code in ('action_incomplete','tool_protocol') else ''.join(delivered)
@@ -1314,6 +1367,9 @@ def _execute(ws, context, project_id, allowed_urls, decision, check_cancel=None)
             params = {'query': query[:1000], 'max_results': 4}
         if params:
             if action == 'search_papers':
+                excluded_count=len(context.get('paper_recommendation',{}).get('excluded',[]))
+                if excluded_count:
+                    params['max_results']=min(12,4+excluded_count)
                 params['sort_by'] = decision.get('sort_by', 'relevance')
                 if decision.get('days') is not None:
                     params['days'] = decision['days']
@@ -1328,7 +1384,8 @@ def _execute(ws, context, project_id, allowed_urls, decision, check_cancel=None)
             excluded = {paper_key(s['url']) for s in context['paper_recommendation'].get('excluded', [])}
             hits = result.get('sources', [])
             filtered = [s for s in hits if paper_key(s.get('url', '')) not in excluded]
-            result = {**result, 'sources': filtered, 'excluded_previously_introduced': len(hits) - len(filtered)}
+            result = {**result, 'sources': filtered[:4] if excluded and action=='search_papers' else filtered,
+                      'excluded_previously_introduced': len(hits) - len(filtered)}
         for source in result.get('sources', [])[:12]:
             if isinstance(source.get('url'), str):
                 allowed_urls.add(source['url'])

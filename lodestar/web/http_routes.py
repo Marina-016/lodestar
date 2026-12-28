@@ -351,7 +351,7 @@ def post(handler, path, data):
         return handler.respond(study_reader.handle(app, data))
     if path == '/api/arxiv-papers':
         from lodestar.web.arxiv_picker import lookup
-        result = lookup(app.config, data.get('query'))
+        result = lookup(app.config, data.get('query'), allow_fallback=data.get('allow_fallback') is True)
         return handler.respond(result, 503 if result.get('error') else 200)
     if path == '/api/retrieval-probe':
         from lodestar.web.retrieval_status import snapshot

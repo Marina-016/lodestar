@@ -87,7 +87,7 @@ class HandoffTests(unittest.TestCase):
         with patch('lodestar.tools.registry.call_tool', return_value={'sources': []}) as tool:
             gather(self.ws, self.llm, {'message': '找一下生成中接收新消息的论文', 'papers': [],
                 'paper_recommendation': {'discover_new': True, 'excluded': []}})
-        self.assertEqual([call.args[1] for call in tool.call_args_list], ['search_papers', 'search_papers'])
+        self.assertEqual([call.args[1] for call in tool.call_args_list], ['search_papers'])
         self.assertEqual(tool.call_args_list[0].args[2]['query'], '生成中接收新消息')
 
     def test_new_lookup_retires_old_paper_focus_and_body_but_keeps_recent_user_topic(self):
@@ -167,7 +167,7 @@ class HandoffTests(unittest.TestCase):
         self.llm.dialogue_step.side_effect = [calls({'action':'search_papers','query':'duplex speech'}),
             answer('刚才 arXiv 和网页搜索都卡住了，我换个路子再试。')]
         with patch('lodestar.tools.registry.call_tool',return_value={'error':'fixture connection failure'}):
-            result = gather(self.ws,self.llm,{'message':'查一下全双工语音论文','papers':[]},max_calls=1)
+            result = gather(self.ws,self.llm,{'message':'去搜刚才的论文','papers':[]},max_calls=1)
         self.assertEqual(result['grounding']['completion_mode'],'evidence_fallback')
         self.assertNotIn('再试',result['answer'])
         self.assertIn('未获得可用证据',result['answer'])

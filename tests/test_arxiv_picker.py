@@ -42,4 +42,17 @@ class ArxivSelectionTest(unittest.TestCase):
     @patch('lodestar.tools.arxiv_search._search_arxiv')
     def test_cooldown_is_distinct_from_empty_results(self, search):
         search.side_effect = ArxivUnavailable('busy', 8.2, 'rate_limited')
-        self.assertEqual(lookup(Config(), 'agents')['retry_after'],9)
+        import requests
+        with patch('lodestar.tools.arxiv_search._search_huggingface',side_effect=requests.Timeout()):
+            self.assertEqual(lookup(Config(), 'agents')['retry_after'],9)
+
+    def test_picker_keeps_canonical_arxiv_links_in_fallback(self):
+        sources=[{'url':'https://arxiv.org/abs/1706.03762','title':'Attention Is All You Need'}]
+        with patch('lodestar.tools.arxiv_search._search_arxiv',return_value=[]), patch(
+                'lodestar.tools.arxiv_search._search_huggingface',return_value=sources) as alternate:
+            self.assertEqual(lookup(Config(),'Attention Is All You Need')['papers'],[])
+            alternate.assert_not_called()
+            result=lookup(Config(),'Attention Is All You Need',allow_fallback=True)
+        self.assertEqual(alternate.call_args.args[0],'Attention Is All You Need')
+        self.assertEqual(result['fallback']['provider'],'huggingface')
+        self.assertEqual(result['papers'][0]['url'],sources[0]['url'])

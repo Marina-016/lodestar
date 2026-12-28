@@ -97,17 +97,47 @@ def clarification(text, history):
     return not history and bool(re.search(r'什么(?:方向|主题)|哪个(?:方向|主题)|哪篇|which|what topic', text, re.I))
 
 
-def explicit_paper_query(message):
-    """Recognize a standalone paper search with a literal topic."""
-    text = lookup_text(message).rstrip('。！!？? ')
+def paper_search_request(message, history=()):
+    """Extract direct paper-search parameters without turning references into queries."""
+    text = lookup_text(message).strip().rstrip('。！!？? ')
+    repeat = re.compile(r'(?:请|帮我|那|就|再|接着|继续|去|\s)*'
+                        r'(?:搜索|搜|找|查)(?:一下|下|几篇|一些|更多|篇|论文|文献|\s|吧|呀|啊|喵)*')
+    if repeat.fullmatch(text):
+        for previous in reversed(history):
+            if previous.get('role') == 'user':
+                text = lookup_text(previous.get('content','')).rstrip('。！!？? ')
+                if not repeat.fullmatch(text):
+                    break
+        else:
+            return None
     match = re.fullmatch(
-        r'(?:请|帮我|给我|能不能|可以|麻烦|再|先|\s)*'
-        r'(?:搜索|搜|查找|检索|找)(?:一下|一些|几篇|一篇|篇|些|\s)*'
-        r'(?:(?:关于|有关)\s*)?([\w .+/-]{2,100}?)(?:相关的?|方面的?|的)?\s*(?:论文|文献)', text)
+        r'(?:lolo|请|你|帮我|给我|能不能|能否|能|可以|我想|想|麻烦|再|先|去|\s|[，,])*'
+        r'(?:搜索|搜|查找|检索|查|找)(?:一下|下|一些|几篇|一篇|篇|些|点|\s)*'
+        r'(?:(?:关于|有关)\s*)?([\w .+/-]{2,100}?)(?:相关的?|方面的?|的)?\s*(?:论文|文献)'
+        r'(?:吗|吧|呀|呢|啊)?', text,re.I)
+    if not match:
+        match = re.fullmatch(r'(?:please )?(?:search for|find|look up) (?:some )?(?:papers?|studies) '
+                             r'(?:on|about) ([\w .+/-]{2,100})',text,re.I)
     if not match:
         return None
-    topic = match[1].strip()
-    if (re.search(r'刚才|刚刚|前面|上面|这个|那个|它|最近|最新|今年|去年|经典|\d{4}年', topic)
-            or topic in {'相关','关于','有关','关于的','更多','其他','其它','几篇','一些'}):
+    topic = match[1].strip().removesuffix('的').strip()
+    recent = re.match(r'^(?:最近|近)\s*(\d{1,3})\s*天(?:内)?(?:的)?\s*',topic)
+    if recent:
+        days = int(recent[1])
+        topic = topic[recent.end():].strip()
+    elif topic.startswith(('近期','最新','最近','近一周','近两周','近一个月')):
+        common = re.match(r'^(?:近|最近)(一周|两周|一个月)(?:内)?的?\s*',topic)
+        days = {'一周':7,'两周':14,'一个月':30}[common[1]] if common else 90
+        topic = topic[common.end() if common else 2:].strip().removeprefix('的').strip()
+    else:
+        days = None
+    if (not topic or re.search(r'刚才|刚刚|前面|上面|这个|那个|它|最近|最新|今年|去年|本月|本周|经典|[\d一二两三四五六七八九十]+\s*(?:天|周|个月|年)', topic)
+            or topic in {'相关','关于','有关','更多','其他','其它','几篇','一些'}
+            or days is not None and not 1<=days<=365):
         return None
-    return topic
+    return {'query':topic, **({'days':days,'sort_by':'submittedDate'} if days else {})}
+
+
+def explicit_paper_query(message):
+    request = paper_search_request(message)
+    return request['query'] if request else None

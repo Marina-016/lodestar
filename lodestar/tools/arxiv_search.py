@@ -184,9 +184,43 @@ def tool_search_papers(ws, query: str | None = None, max_results: int | None = N
     return {'sources': merged, 'days': days, 'partial': bool(failures),
             'time_window': {**time_window(days), 'default_applied': default_window},
             'query_results': [{'query': q, 'count': len(r['sources']),
-                **{k: r[k] for k in ('effective_query', 'error', 'failure_kind', 'recovery','fallback') if k in r}}
+                **{k: r[k] for k in ('effective_query', 'error', 'failure_kind', 'recovery','fallback','normalization') if k in r}}
                 for q, r in zip(queries, results)],
             **({'error': 'All independent searches failed'} if len(failures) == len(results) else {})}
+
+
+def normalize_recent_query(query, days, sort_by, now):
+    """Date metadata already constrains recency. Keep exact fielded and quoted topics."""
+    if not days or sort_by != 'submittedDate' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 .+/-]{1,179}',query.strip()):
+        return query, None
+    words = query.strip().split()
+    before = list(words)
+    leading = ('latest','recent','newest')
+    trailing = (('latest','breakthroughs'),('latest','breakthrough'),
+                ('new','directions'),('new','direction'),
+                ('latest','developments'),('recent','advances'))
+    same_year = (now-timedelta(days=days)).year == now.year
+    while len(words)>1:
+        old = list(words)
+        lower = [w.casefold() for w in words]
+        if lower[0] in leading:
+            words=words[1:]
+        elif same_year and words[0]==str(now.year):
+            words=words[1:]
+        elif same_year and words[-1]==str(now.year):
+            words=words[:-1]
+        else:
+            for phrase in trailing:
+                if len(words)>len(phrase) and tuple(lower[-len(phrase):])==phrase:
+                    words=words[:-len(phrase)]
+                    break
+        if words==old:
+            break
+    if before==words:
+        return query,None
+    normalized=' '.join(words)
+    return normalized, {'original_query':query,'normalized_query':normalized,
+                        'reason':'Date window already expresses recency; removed redundant edge modifiers.'}
 
 
 def _search_one(ws, query: str, max_results: int | None, sort_by: str, days: int | None):
@@ -205,15 +239,17 @@ def _search_one(ws, query: str, max_results: int | None, sort_by: str, days: int
                 "note": f"mock 离线检索（query={query!r}）"}
     try:
         now = datetime.now(timezone.utc)
-        plain = bool(re.fullmatch(r'[\w .+/-]{2,180}',query.strip()))
-        sources,fallback = search_with_fallback(query, fallback_query=query.strip() if plain and cfg.arxiv_search_field in ('abs','all') else None,
+        effective,normalization = normalize_recent_query(query,days,sort_by,now)
+        plain = bool(re.fullmatch(r'[\w .+/-]{2,180}',effective.strip()))
+        sources,fallback = search_with_fallback(effective, fallback_query=effective.strip() if plain and cfg.arxiv_search_field in ('abs','all') else None,
                                 max_results=max_results, timeout=cfg.tool_timeout_s, field=cfg.arxiv_search_field, sort_by=sort_by,
                                 since=now-timedelta(days=days) if days else None, until=now if days else None)
         return {"sources": sources, "days": days,
-                'effective_query': build_query(query, cfg.arxiv_search_field),
+                'effective_query': build_query(effective, cfg.arxiv_search_field),
+                **({'normalization':normalization} if normalization else {}),
                 **({'fallback':fallback} if fallback else {}),
                 **({'recovery': 'This query returned no matches, not evidence that the field has no research. '
-                    'Plain terms are ANDed: drop unnecessary words, search one underlying concept, '
+                    'Plain terms are ANDed: do not AND year/latest/breakthrough/direction into an already dated search. Search 2-3 core technical terms, '
                     'or use fielded OR alternatives. Broaden a self-imposed date window or use another '
                     'source within the remaining budget; keep explicit user date limits.'} if not sources else {}),
                 "note": f"{'Hugging Face' if fallback and fallback['status']=='ok' else 'arXiv'} 返回 {len(sources)} 条（query={query!r}）"}

@@ -97,6 +97,45 @@ def clarification(text, history):
     return not history and bool(re.search(r'什么(?:方向|主题)|哪个(?:方向|主题)|哪篇|which|what topic', text, re.I))
 
 
+def recent_research_request(message, history=()):
+    """A standalone request to search recent research directions, including a short retry."""
+    text = lookup_text(message).rstrip('。！!？? ')
+    if re.fullmatch(r'(?:你|那你)?(?:不能搜吗|搜不了吗|再搜搜看|再搜一下|再查一下)', text):
+        text = next((lookup_text(m.get('content','')).rstrip('。！!？? ') for m in reversed(history)
+                     if m.get('role') == 'user' and m.get('content') != message), '')
+    match = re.fullmatch(
+        r'(?:请|你|帮我|给我|去|再|麻烦|\s)*(?:搜索|搜|查找|查|检索|找)(?:一下|下|搜|找|看)?[\s，,]*'
+        r'(?:最近|近期|最新)?的?\s*(ai|人工智能|大语言模型|大模型|llms?|智能体|agents?|机器学习)'
+        r'(?:领域|研究)?\s*(?:最近|近期|最新)?的?[\s，,]*(?:有哪些|有什么|看看)?(?:最新|新的?|热门)?'
+        r'(?:研究)?(?:方向|趋势|进展)(?:的论文|的文献)?', text, re.I)
+    if not match:
+        return None
+    topic = match[1].lower()
+    if topic in ('ai','人工智能'):
+        query = ('(cat:cs.AI OR cat:cs.LG OR cat:cs.CL OR cat:cs.CV) AND '
+                 '(ti:"language model" OR ti:"language models" OR ti:multimodal OR ti:neural '
+                 'OR ti:"reinforcement learning" OR ti:"deep learning" OR ti:generative '
+                 'OR ti:reasoning OR ti:agents OR ti:LLMs)')
+    elif topic == '机器学习':
+        query = 'cat:cs.LG'
+    elif topic in ('智能体','agent','agents'):
+        query = 'language model agent'
+    else:
+        query = 'large language model'
+    return {'query':query, 'days':30, 'sort_by':'submittedDate'}
+
+
+def denies_paper_search(text):
+    """Detect a spurious availability disclaimer, not a gap in relevance or full text."""
+    return bool(re.search(
+        r'(?:搜索工具|搜论文工具|检索工具|工具入口|工具权限|工具调用|工具栏).{0,10}(?:关了|关的|关闭|没开|未开|没激活|没有激活|调不了|不可用)'
+        r'|(?:调不了|不能调用|无法调用|没法调|没有|无法使用|不能使用).{0,9}(?:搜索工具|检索工具|新工具|工具入口|联网工具)'
+        r'|(?:这轮|本轮|现在|当前|我|lolo).{0,14}(?:搜不了|没法搜|调不了工具|不能搜|无法搜|无法检索|没有执行检索)'
+        r'|(?:最终合成阶段|collected evidence|answer-only synthesis)'
+        r'|\b(?:I (?:cannot|can.t)|unable to) (?:search|browse|use (?:the )?search tools)\b',
+        text, re.I))
+
+
 def paper_search_request(message, history=()):
     """Extract direct paper-search parameters without turning references into queries."""
     text = lookup_text(message).strip().rstrip('。！!？? ')

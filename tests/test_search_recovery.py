@@ -8,6 +8,36 @@ from lodestar.tools.arxiv_client import ArxivUnavailable
 
 
 class SearchRecoveryTests(unittest.TestCase):
+    def test_redundant_recency_tokens_are_removed_without_relaxing_date(self):
+        from datetime import datetime,timezone
+        from lodestar.tools.arxiv_search import normalize_recent_query
+        now=datetime(2026,12,28,tzinfo=timezone.utc)
+        for original,expected in [('AI agent 2026 new direction','AI agent'),
+                                  ('latest LLM quantization 2026','LLM quantization'),
+                                  ('large language model latest breakthrough 2026','large language model'),
+                                  ('agent memory long-horizon 2026','agent memory long-horizon')]:
+            actual,note=normalize_recent_query(original,30,'submittedDate',now)
+            self.assertEqual(actual,expected)
+            self.assertEqual(note['original_query'],original)
+        for original,days,sort,date in [('abs:agent AND abs:2026',30,'submittedDate',now),
+                              ('"agent memory 2026"',30,'submittedDate',now),
+                              ('agent memory 2026',0,'submittedDate',now),
+                              ('agent memory 2026',30,'relevance',now),
+                              ('agent memory 2026',90,'submittedDate',datetime(2026,1,20,tzinfo=timezone.utc)),
+                              ('electric current direction',30,'submittedDate',now)]:
+            self.assertEqual(normalize_recent_query(original,days,sort,date),(original,None))
+        ws=SimpleNamespace(config=Config(search_mode='live'))
+        with patch('lodestar.tools.arxiv_search.datetime') as clock, patch(
+                'lodestar.tools.arxiv_search._search_arxiv',return_value=[{'url':'https://arxiv.org/abs/2601.00001'}]) as search, patch(
+                'lodestar.tools.arxiv_search._search_huggingface') as alternate:
+            clock.now.return_value=now
+            result=tool_search_papers(ws,'AI agent 2026 new direction',sort_by='submittedDate',days=30)
+            self.assertEqual(search.call_args.args[0],'AI agent')
+            self.assertEqual((search.call_args.kwargs['until']-search.call_args.kwargs['since']).days,30)
+            self.assertEqual(result['effective_query'],'abs:AI AND abs:agent')
+            self.assertEqual(result['normalization']['original_query'],'AI agent 2026 new direction')
+            alternate.assert_not_called()
+
     def test_independent_queries_interleave_deduplicate_and_keep_provenance(self):
         ws = SimpleNamespace(config=Config(search_mode='live'))
         first = [{'url': 'https://paper/a', 'dedup_key': 'a'}, {'url': 'https://paper/b', 'dedup_key': 'b'}]

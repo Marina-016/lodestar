@@ -59,6 +59,20 @@ class DialogueTests(unittest.TestCase):
                 tool.assert_called_once()
                 self.llm.dialogue_step.assert_not_called()
 
+    def test_recommendation_model_failure_keeps_retrieved_candidates(self):
+        source={'source_type':'paper','title':'Actual fixture candidate',
+                'url':'https://arxiv.org/abs/2601.00001','abstract':'Evidence'}
+        self.llm.dialogue_step.side_effect=[
+            calls({'action':'search_papers','query':'agent memory','days':30,'sort_by':'submittedDate'}),
+            LLMError('gateway error',code='request_rejected')]
+        context={'message':'推荐几篇最近的AI论文','papers':[],
+                 'paper_recommendation':{'discover_new':True,'excluded':[]}}
+        with patch('lodestar.tools.registry.call_tool',return_value={'sources':[source]}):
+            result=self.run_dialogue(context=context,max_calls=3)
+        self.assertEqual(result['grounding']['completion_mode'],'paper_search_receipt')
+        self.assertIn(source['url'],result['answer'])
+        self.assertIn('模型未能完成推荐筛选',result['answer'])
+
     def test_literal_paper_search_respects_scope_and_no_retrieval_policy(self):
         from lodestar.agent.handoff import explicit_paper_query, paper_search_request
         for message in ('不要找 RAG 论文', '刚才那篇找一下',
@@ -83,6 +97,54 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(tool.call_args.args[2]['query'],'agent memory')
         self.assertEqual(tool.call_args.args[2]['max_results'],4)
         self.assertTrue(result['dialogue_events'][0]['executed'])
+
+    def test_recent_directions_and_retry_use_one_real_search_before_summary(self):
+        request = '你去搜一下 最近ai最新的 有哪些新方向'
+        source = {'source_type':'paper','title':'A language model','url':'https://arxiv.org/abs/2612.12345',
+                  'abstract':'We study grammar.','date':'2026-12-20'}
+        self.llm.mode = 'live'
+        self.llm.dialogue_step.return_value = answer('{"1":"研究语法。","2":"无关的内容"}')
+        for message in (request,'你不能搜吗'):
+            self.llm.dialogue_step.reset_mock()
+            ctx = {'papers':[], 'message':message, 'history':[{'role':'user','content':request},
+                   {'role':'assistant','content':'OLD_CONTEXT_CANARY'}] if message != request else []}
+            with patch('lodestar.tools.registry.call_tool',return_value={'sources':[source]}) as tool:
+                result = self.run_dialogue(context=ctx, max_calls=1)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[1],'search_papers')
+            self.assertIn('cat:cs.AI',tool.call_args.args[2]['query'])
+            self.assertEqual(tool.call_args.args[2]['days'],30)
+            self.llm.dialogue_step.assert_called_once()
+            self.assertNotIn('OLD_CONTEXT_CANARY',str(self.llm.dialogue_step.call_args))
+            self.assertIn('研究语法。',result['answer'])
+            self.assertIn(source['url'],result['answer'])
+            self.assertNotIn('无关的内容',result['answer'])
+
+    def test_general_search_checks_denials_before_streaming_and_keeps_budget(self):
+        source = {'source_type':'paper','title':'Research paper','url':'https://arxiv.org/abs/2612.12345'}
+        for budget in (2,4):
+            self.llm.dialogue_step.side_effect = [
+                calls({'action':'search_papers','queries':'["agent memory","model reasoning"]'}),
+                answer('这轮 lolo 确实调不了新搜索工具（最终合成阶段，入口是关的）。')]
+            stream = []
+            with patch('lodestar.tools.registry.call_tool',return_value={'sources':[source]}) as tool:
+                result = self.run_dialogue(max_calls=budget,on_text=stream.append)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[2]['queries'],['agent memory','model reasoning'])
+            self.assertEqual(result['grounding']['search_operations'],2)
+            self.assertIn(source['url'],result['answer'])
+            self.assertEqual(''.join(stream),result['answer'])
+            self.assertNotIn('调不了',result['answer'])
+            self.assertIsNone(self.llm.dialogue_step.call_args.kwargs['on_text'])
+
+    def test_recent_direction_limits_and_malformed_queries(self):
+        from lodestar.agent.handoff import recent_research_request
+        from lodestar.agent.dialogue import _paper_search_arguments, _validate
+        for msg in ('不要搜最近 AI 新方向','你不能搜吗','把「搜 AI 新方向」翻译一下','搜最近7天AI新方向'):
+            self.assertIsNone(recent_research_request(msg))
+        self.assertEqual(_paper_search_arguments({'queries':'agent memory'}),{'query':'agent memory'})
+        for raw in ('[1]','["a","b","c","d"]','[]','["bad"', '{"query":"hidden"}'):
+            self.assertTrue(_validate('search_papers',_paper_search_arguments({'queries':raw}),None))
 
     def test_paper_search_followup_keeps_window_and_filters_previous_versions(self):
         agent = ConversationAgent(self.ws,self.llm)
